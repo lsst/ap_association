@@ -172,10 +172,8 @@ class TestDiaForcedSource(unittest.TestCase):
         # Ids of objects that were "updated" during "ap_association"
         # processing.
         self.updatedTestIds = np.array([1, 2, 3, 4, 10000001], dtype=np.uint64)
-        # Expecdted number of sources is the number of updated ids plus
-        # any that are within the CCD footprint but are not in the
-        # above list of ids.
-        self.expectedDiaForcedSources = 6
+        # Only the objects actually on the image are measured.
+        self.expectedDiaForcedSources = 5
 
         self.expected_n_columns = 14
 
@@ -198,9 +196,8 @@ class TestDiaForcedSource(unittest.TestCase):
                        11493.976776431015]
         diff_var = [106369.21398772747] * 5
 
-        # Should be number of test objects minus one as one object is purposely
-        # outside of the ccd area.
         self.assertEqual(len(dia_forced_sources), self.expectedDiaForcedSources)
+        self.assertNotIn(10000001, dia_forced_sources["diaObjectId"].to_numpy())
         self.assertEqual(len(dia_forced_sources.columns),
                          self.expected_n_columns)
 
@@ -217,6 +214,44 @@ class TestDiaForcedSource(unittest.TestCase):
 
             self.assertEqual(diaFS["visit"], self.exposure.visitInfo.id)
             self.assertEqual(diaFS["detector"], self.exposure.detector.getId())
+
+    def testBadFlagsRemoved(self):
+        """Test that forced sources on masked difference image pixels are
+        removed.
+        """
+        pixels = [lsst.geom.Point2I(100 + 100*i, 200) for i in range(5)]
+        points = [self.wcs.pixelToSky(lsst.geom.Point2D(pixel)) for pixel in pixels]
+        test_objects = pd.DataFrame({
+            "diaObjectId": np.arange(5, dtype=np.int64),
+            "ra": [point.getRa().asDegrees() for point in points],
+            "dec": [point.getDec().asDegrees() for point in points],
+            "nDiaSources": 5,
+        })
+        test_objects.set_index("diaObjectId", inplace=True, drop=False)
+        afwImage.Mask.addMaskPlane("SAT_TEMPLATE")
+        # Objects 1-3 are masked on the difference image. Object 4 is masked
+        # only on the direct image, which does not affect the selection.
+        masked = {1: ("diffim", "EDGE"), 2: ("diffim", "NO_DATA"), 3: ("diffim", "SAT_TEMPLATE"),
+                  4: ("exposure", "BAD")}
+        for objId, (imageName, plane) in masked.items():
+            mask = getattr(self, imageName).mask
+            mask[pixels[objId], afwImage.PARENT] |= mask.getPlaneBitMask(plane)
+
+        dfs = DiaForcedSourceTask()
+        dia_forced_sources = dfs.run(
+            test_objects, np.array([], dtype=np.uint64), self.exposure, self.diffim, IdGenerator())
+
+        self.assertEqual(sorted(dia_forced_sources["diaObjectId"]), [0, 4])
+        self.assertEqual(dfs.metadata["nRemovedBadFlaggedSources"], 3)
+        self.assertEqual(len(dia_forced_sources.columns), self.expected_n_columns)
+        self.assertFalse(any(column.startswith("base_PixelFlags") for column in dia_forced_sources.columns))
+
+    def testUnknownBadFlag(self):
+        """Test that a bad flag missing from the schema raises."""
+        config = DiaForcedSourceTask.ConfigClass()
+        config.badFlags = ["base_PixelFlags_flag_edgeCenter", "not_a_flag"]
+        with self.assertRaisesRegex(ValueError, "not_a_flag"):
+            DiaForcedSourceTask(config=config)
 
 
 class MemoryTester(lsst.utils.tests.MemoryTestCase):

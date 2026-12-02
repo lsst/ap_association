@@ -28,6 +28,7 @@ __all__ = ["DiaForcedSourceTask", "DiaForcedSourcedConfig"]
 import numpy as np
 import pandas as pd
 
+import lsst.afw.image as afwImage
 import lsst.afw.table as afwTable
 from lsst.daf.base import DateTime
 import lsst.geom as geom
@@ -56,19 +57,44 @@ class DiaForcedSourcedConfig(pexConfig.Config):
             "to run forced photometry. Set to 1 to include all diaObjects.",
         default=2,
     )
+    badFlags = pexConfig.ListField(
+        dtype=str,
+        doc="Forced sources with any of these flags set in the difference "
+            "image measurement are removed. These should match the flags "
+            "used to remove diaSources.",
+        default=["base_PixelFlags_flag_offimage",
+                 "base_PixelFlags_flag_interpolatedCenterAll",
+                 "base_PixelFlags_flag_badCenter",
+                 "base_PixelFlags_flag_edgeCenter",
+                 "base_PixelFlags_flag_nodataCenter",
+                 "base_PixelFlags_flag_saturatedCenter",
+                 "base_PixelFlags_flag_sat_templateCenter",
+                 "base_PixelFlags_flag_spikeCenter",
+                 "base_PixelFlags_flag_crCenter",
+                 "base_PixelFlags_flag_high_varianceCenterAll",
+                 ],
+    )
 
     def setDefaults(self):
         self.forcedMeasurement.plugins = ["base_TransformedCentroidFromCoord",
-                                          "base_PsfFlux"]
+                                          "base_PsfFlux",
+                                          "base_PixelFlags"]
         self.forcedMeasurement.doReplaceWithNoise = False
+        # attachPsfShapeFootprints reads the record coordinates, so they must
+        # be copied into coord_ra/coord_dec.
         self.forcedMeasurement.copyColumns = {
             "id": "diaObjectId",
-            "coord_ra": "ra",
-            "coord_dec": "dec"}
+            "coord_ra": "coord_ra",
+            "coord_dec": "coord_dec"}
         self.forcedMeasurement.slots.centroid = "base_TransformedCentroidFromCoord"
         self.forcedMeasurement.slots.psfFlux = "base_PsfFlux"
         self.forcedMeasurement.slots.shape = None
-        self.dropColumns = ['coord_ra', 'coord_dec', 'x', 'y', 'parent',
+        pixelFlags = self.forcedMeasurement.plugins["base_PixelFlags"]
+        pixelFlags.masksFpAnywhere = ["STREAK", "INJECTED", "INJECTED_TEMPLATE", "HIGH_VARIANCE",
+                                      "SAT_TEMPLATE", "SPIKE"]
+        pixelFlags.masksFpCenter = ["STREAK", "INJECTED", "INJECTED_TEMPLATE", "HIGH_VARIANCE",
+                                    "SAT_TEMPLATE", "SPIKE"]
+        self.dropColumns = ['x', 'y', 'parent',
                             'base_TransformedCentroidFromCoord_x',
                             'base_TransformedCentroidFromCoord_y',
                             'base_PsfFlux_instFlux',
@@ -94,6 +120,9 @@ class DiaForcedSourceTask(pipeBase.Task):
         pipeBase.Task.__init__(self, **kwargs)
         self.makeSubtask("forcedMeasurement",
                          refSchema=afwTable.SourceTable.makeMinimalSchema())
+        missing = [flag for flag in self.config.badFlags if flag not in self.forcedMeasurement.schema]
+        if missing:
+            raise ValueError(f"badFlags not in the forced measurement schema: {missing}")
 
     @timeMethod
     def run(self,
@@ -111,9 +140,8 @@ class DiaForcedSourceTask(pipeBase.Task):
             contained within the difference and direct images. DiaObjects
             must be indexed on the ``diaObjectId`` column.
         updatedDiaObjectIds : `numpy.ndarray`
-            Array of diaObjectIds that were updated during this dia processing.
-            Used to assure that the pipeline includes all diaObjects that were
-            updated in case one falls on the edge of the CCD.
+            Not used. DiaObjects outside the difference image are dropped, and
+            they would have invalid values if they were included.
         exposure : `lsst.afw.image.Exposure`
             Direct image exposure.
         diffim : `lsst.afw.image.Exposure`
@@ -125,15 +153,25 @@ class DiaForcedSourceTask(pipeBase.Task):
         -------
         output_forced_sources : `pandas.DataFrame`
             Catalog of calibrated forced photometered fluxes on both the
-            difference and direct images at DiaObject locations.
+            difference and direct images at DiaObject locations. Sources with
+            any of ``config.badFlags`` set are removed.
         """
         # Restrict forced source measurement to objects with sufficient history to be reliable.
         objectTable = dia_objects[dia_objects["nDiaSources"] >= self.config.historyThreshold]
+        # Pixel flag measurements will crash if any are not on the image.
+        objectTable = self._trim_to_exposure(objectTable, diffim)
         if objectTable.empty:
             # The dataframe will be coerced to the correct (empty) format in diaPipe.
+            self.metadata["nRemovedBadFlaggedSources"] = 0
             return pd.DataFrame()
 
         afw_dia_objects = self._convert_from_pandas(objectTable)
+
+        # base_PixelFlags raises if a configured mask plane was never
+        # registered. Planes are global, so this covers both images.
+        pixelFlags = self.config.forcedMeasurement.plugins["base_PixelFlags"]
+        for plane in set(pixelFlags.masksFpAnywhere) | set(pixelFlags.masksFpCenter):
+            afwImage.Mask.addMaskPlane(plane)
 
         idFactoryDiff = idGenerator.make_table_id_factory()
 
@@ -142,6 +180,8 @@ class DiaForcedSourceTask(pipeBase.Task):
             afw_dia_objects,
             diffim.getWcs(),
             idFactory=idFactoryDiff)
+        # The pixel flags require a PSF footprint.
+        self.forcedMeasurement.attachPsfShapeFootprints(diffForcedSources, diffim)
         self.forcedMeasurement.run(
             diffForcedSources, diffim, afw_dia_objects, diffim.getWcs())
 
@@ -150,6 +190,7 @@ class DiaForcedSourceTask(pipeBase.Task):
             afw_dia_objects,
             exposure.getWcs(),
             idFactory=idFactoryDiff)
+        self.forcedMeasurement.attachPsfShapeFootprints(directForcedSources, exposure)
         self.forcedMeasurement.run(
             directForcedSources, exposure, afw_dia_objects, exposure.getWcs())
 
@@ -158,11 +199,12 @@ class DiaForcedSourceTask(pipeBase.Task):
                                                           diffim,
                                                           exposure)
 
-        output_forced_sources = self._trim_to_exposure(output_forced_sources,
-                                                       updatedDiaObjectIds,
-                                                       exposure)
-        # Drop superfluous columns from output DataFrame.
-        output_forced_sources.drop(columns=self.config.dropColumns, inplace=True)
+        # Drop forced sources on NO_DATA and other bad masked regions.
+        output_forced_sources = self._removeBadFlaggedSources(output_forced_sources)
+        # Drop superfluous columns from output DataFrame, including pixel flags
+        pixelFlagColumns = [column for column in output_forced_sources.columns
+                            if column.startswith("base_PixelFlags_")]
+        output_forced_sources.drop(columns=list(self.config.dropColumns) + pixelFlagColumns, inplace=True)
         return output_forced_sources.set_index(
             ["diaObjectId", "diaForcedSourceId"],
             drop=False)
@@ -230,6 +272,7 @@ class DiaForcedSourceTask(pipeBase.Task):
                                                           "slot_PsfFlux")
 
         output_catalog = diff_sources.asAstropy().to_pandas()
+        output_catalog.rename(columns={"coord_ra": "ra", "coord_dec": "dec"}, inplace=True)
         # afwTable source catalogs store coordinates as radians, but the
         # output must be in degrees
         output_catalog.loc[:, "ra"] = np.rad2deg(output_catalog.loc[:, "ra"])
@@ -257,32 +300,48 @@ class DiaForcedSourceTask(pipeBase.Task):
 
         return output_catalog
 
-    def _trim_to_exposure(self, catalog, updatedDiaObjectIds, exposure):
-        """Remove DiaForcedSources that are outside of the bounding box region.
+    def _trim_to_exposure(self, diaObjects, exposure):
+        """Remove DiaObjects whose positions are outside an exposure.
 
-        Paramters
-        ---------
-        catalog : `pandas.DataFrame`
-            DiaForcedSources to check against the exposure bounding box.
-        updatedDiaObjectIds : `numpy.ndarray`
-            Array of diaObjectIds that were updated during this dia processing.
-            Used to assure that the pipeline includes all diaObjects that were
-            updated in case one falls on the edge of the CCD.
+        Parameters
+        ----------
+        diaObjects : `pandas.DataFrame`
+            DiaObjects with ``ra`` and ``dec`` columns in degrees.
         exposure : `lsst.afw.image.Exposure`
             Exposure to check against.
 
         Returns
         -------
         output : `pandas.DataFrame`
-            DataFrame trimmed to only the objects within the exposure bounding
-            box.
+            The DiaObjects whose positions fall on a pixel of ``exposure``.
         """
         bbox = geom.Box2D(exposure.getBBox())
+        x, y = exposure.getWcs().skyToPixelArray(diaObjects["ra"].to_numpy(),
+                                                 diaObjects["dec"].to_numpy(),
+                                                 degrees=True)
+        return diaObjects[bbox.contains(x, y)]
 
-        xS = catalog.loc[:, "x"]
-        yS = catalog.loc[:, "y"]
+    def _removeBadFlaggedSources(self, forcedSources):
+        """Remove forced sources with any of ``config.badFlags`` set.
 
-        return catalog[
-            np.logical_or(bbox.contains(xS, yS),
-                          np.isin(catalog.loc[:, "diaObjectId"],
-                                  updatedDiaObjectIds))]
+        Parameters
+        ----------
+        forcedSources : `pandas.DataFrame`
+            Forced sources with the difference image measurement flags.
+
+        Returns
+        -------
+        output : `pandas.DataFrame`
+            The forced sources with none of ``config.badFlags`` set.
+        """
+        bad = np.zeros(len(forcedSources), dtype=bool)
+        for flag in self.config.badFlags:
+            flagged = forcedSources[flag].to_numpy(dtype=bool)
+            nFlagged = np.count_nonzero(flagged)
+            if nFlagged > 0:
+                self.log.debug("Found %d forced sources with flag %s.", nFlagged, flag)
+            bad |= flagged
+        nBad = np.count_nonzero(bad)
+        self.metadata["nRemovedBadFlaggedSources"] = nBad
+        self.log.info("Removed %d of %d forced sources with bad flags.", nBad, len(forcedSources))
+        return forcedSources[~bad]
