@@ -139,7 +139,7 @@ class DiaForcedSourceTask(pipeBase.Task):
             Catalog of previously observed and newly created DiaObjects
             contained within the difference and direct images. DiaObjects
             must be indexed on the ``diaObjectId`` column.
-        updatedDiaObjectIds : `numpy.ndarray`
+        updatedDiaObjectIds : `numpy.ndarray` or `None`
             Not used. DiaObjects outside the difference image are dropped, and
             they would have invalid values if they were included.
         exposure : `lsst.afw.image.Exposure`

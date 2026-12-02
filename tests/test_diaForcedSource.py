@@ -239,7 +239,7 @@ class TestDiaForcedSource(unittest.TestCase):
 
         dfs = DiaForcedSourceTask()
         dia_forced_sources = dfs.run(
-            test_objects, np.array([], dtype=np.uint64), self.exposure, self.diffim, IdGenerator())
+            test_objects, None, self.exposure, self.diffim, IdGenerator())
 
         self.assertEqual(sorted(dia_forced_sources["diaObjectId"]), [0, 4])
         self.assertEqual(dfs.metadata["nRemovedBadFlaggedSources"], 3)

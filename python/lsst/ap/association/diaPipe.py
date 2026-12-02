@@ -1418,8 +1418,8 @@ class DiaPipelineTask(pipeBase.PipelineTask):
         ----------
         diaObjects : `pandas.DataFrame`
             Catalog of DiaObjects.
-        updatedDiaObjects : `pandas.DataFrame`
-            Catalog of updated DiaObjects.
+        updatedDiaObjects : `pandas.DataFrame` or `None`
+            Not used.
         exposure : `lsst.afw.image.ExposureF`
             Calibrated exposure differenced with a template to create
             ``diffIm``.
@@ -1439,7 +1439,7 @@ class DiaPipelineTask(pipeBase.PipelineTask):
         # the new and updated DiaObject locations.
         diaForcedSources = self.diaForcedSource.run(
             diaObjects,
-            updatedDiaObjects.loc[:, "diaObjectId"].to_numpy(),
+            None,
             exposure,
             diffIm,
             idGenerator=idGenerator)
