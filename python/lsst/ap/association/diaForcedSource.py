@@ -72,6 +72,7 @@ class DiaForcedSourcedConfig(pexConfig.Config):
                  "base_PixelFlags_flag_spikeCenter",
                  "base_PixelFlags_flag_crCenter",
                  "base_PixelFlags_flag_high_varianceCenterAll",
+                 "base_PixelFlags_flag_rejected_templateCenter",
                  ],
     )
 
@@ -91,9 +92,9 @@ class DiaForcedSourcedConfig(pexConfig.Config):
         self.forcedMeasurement.slots.shape = None
         pixelFlags = self.forcedMeasurement.plugins["base_PixelFlags"]
         pixelFlags.masksFpAnywhere = ["STREAK", "INJECTED", "INJECTED_TEMPLATE", "HIGH_VARIANCE",
-                                      "SAT_TEMPLATE", "SPIKE"]
+                                      "SAT_TEMPLATE", "SPIKE", "REJECTED_TEMPLATE"]
         pixelFlags.masksFpCenter = ["STREAK", "INJECTED", "INJECTED_TEMPLATE", "HIGH_VARIANCE",
-                                    "SAT_TEMPLATE", "SPIKE"]
+                                    "SAT_TEMPLATE", "SPIKE", "REJECTED_TEMPLATE"]
         self.dropColumns = ['x', 'y', 'parent',
                             'base_TransformedCentroidFromCoord_x',
                             'base_TransformedCentroidFromCoord_y',
