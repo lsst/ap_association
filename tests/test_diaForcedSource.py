@@ -175,7 +175,7 @@ class TestDiaForcedSource(unittest.TestCase):
         # Only the objects actually on the image are measured.
         self.expectedDiaForcedSources = 5
 
-        self.expected_n_columns = 14
+        self.expected_n_columns = 37
 
     def testRun(self):
         """Test that forced source catalogs are successfully created and have
