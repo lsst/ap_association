@@ -32,7 +32,7 @@ import lsst.afw.image as afwImage
 import lsst.afw.table as afwTable
 from lsst.daf.base import DateTime
 import lsst.geom as geom
-from lsst.meas.base import ForcedMeasurementTask
+from lsst.meas.base import ApplyApCorrTask, ForcedMeasurementTask
 import lsst.pex.config as pexConfig
 import lsst.pipe.base as pipeBase
 from lsst.utils.timer import timeMethod
@@ -50,6 +50,16 @@ class DiaForcedSourcedConfig(pexConfig.Config):
         dtype=str,
         doc="Columns produced in forced measurement that can be dropped upon "
             "creation and storage of the final pandas data.",
+    )
+    doApCorr = pexConfig.Field(
+        dtype=bool,
+        default=True,
+        doc="Apply aperture corrections to the forced PSF fluxes on the "
+            "direct and difference images.",
+    )
+    applyApCorr = pexConfig.ConfigurableField(
+        target=ApplyApCorrTask,
+        doc="Subtask to apply aperture corrections.",
     )
     historyThreshold = pexConfig.Field(
         dtype=int,
@@ -121,6 +131,8 @@ class DiaForcedSourceTask(pipeBase.Task):
         pipeBase.Task.__init__(self, **kwargs)
         self.makeSubtask("forcedMeasurement",
                          refSchema=afwTable.SourceTable.makeMinimalSchema())
+        if self.config.doApCorr:
+            self.makeSubtask("applyApCorr", schema=self.forcedMeasurement.schema)
         missing = [flag for flag in self.config.badFlags if flag not in self.forcedMeasurement.schema]
         if missing:
             raise ValueError(f"badFlags not in the forced measurement schema: {missing}")
@@ -185,6 +197,7 @@ class DiaForcedSourceTask(pipeBase.Task):
         self.forcedMeasurement.attachPsfShapeFootprints(diffForcedSources, diffim)
         self.forcedMeasurement.run(
             diffForcedSources, diffim, afw_dia_objects, diffim.getWcs())
+        self._applyApCorr(diffForcedSources, diffim, "difference")
 
         directForcedSources = self.forcedMeasurement.generateMeasCat(
             exposure,
@@ -194,6 +207,7 @@ class DiaForcedSourceTask(pipeBase.Task):
         self.forcedMeasurement.attachPsfShapeFootprints(directForcedSources, exposure)
         self.forcedMeasurement.run(
             directForcedSources, exposure, afw_dia_objects, exposure.getWcs())
+        self._applyApCorr(directForcedSources, exposure, "direct")
 
         output_forced_sources = self._calibrate_and_merge(diffForcedSources,
                                                           directForcedSources,
@@ -202,13 +216,41 @@ class DiaForcedSourceTask(pipeBase.Task):
 
         # Drop forced sources on NO_DATA and other bad masked regions.
         output_forced_sources = self._removeBadFlaggedSources(output_forced_sources)
-        # Drop superfluous columns from output DataFrame, including pixel flags
-        pixelFlagColumns = [column for column in output_forced_sources.columns
-                            if column.startswith("base_PixelFlags_")]
-        output_forced_sources.drop(columns=list(self.config.dropColumns) + pixelFlagColumns, inplace=True)
+        # Drop superfluous columns from output DataFrame, including pixel
+        # flags and aperture correction columns.
+        extraColumns = [column for column in output_forced_sources.columns
+                        if column.startswith("base_PixelFlags_") or "apCorr" in column]
+        output_forced_sources.drop(columns=list(self.config.dropColumns) + extraColumns, inplace=True)
         return output_forced_sources.set_index(
             ["diaObjectId", "diaForcedSourceId"],
             drop=False)
+
+    def _applyApCorr(self, forcedSources, exposure, imageName):
+        """Apply the exposure's aperture corrections to the forced fluxes.
+
+        Parameters
+        ----------
+        forcedSources : `lsst.afw.table.SourceCatalog`
+            Forced measurements on ``exposure``. Modified in place.
+        exposure : `lsst.afw.image.Exposure`
+            Exposure the forced measurements were made on.
+        imageName : `str`
+            Name of the image for log messages.
+        """
+        if not self.config.doApCorr:
+            return
+        apCorrMap = exposure.info.getApCorrMap()
+        if apCorrMap is None:
+            self.log.warning("The %s image has no aperture correction map; its forced fluxes are "
+                             "not aperture corrected.", imageName)
+            return
+        missing = [name for name in ("base_PsfFlux_instFlux", "base_PsfFlux_instFluxErr")
+                   if name not in apCorrMap]
+        if missing:
+            self.log.warning("The %s image aperture correction map has no %s; its forced fluxes are "
+                             "not aperture corrected.", imageName, " or ".join(missing))
+            return
+        self.applyApCorr.run(catalog=forcedSources, apCorrMap=apCorrMap)
 
     def _convert_from_pandas(self, input_objects):
         """Create minimal schema SourceCatalog from a pandas DataFrame.
