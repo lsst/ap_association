@@ -27,11 +27,33 @@ import unittest.mock
 from lsst.afw.cameraGeom.testUtils import DetectorWrapper
 import lsst.afw.geom as afwGeom
 import lsst.afw.image as afwImage
+import lsst.afw.math as afwMath
 import lsst.daf.base as dafBase
 import lsst.meas.algorithms as measAlg
 from lsst.ap.association import DiaForcedSourceTask
 from lsst.meas.base import IdGenerator
 import lsst.utils.tests
+
+
+def make_ap_corr_map(bbox, coefficients):
+    """Make an aperture correction map for ``base_PsfFlux``.
+
+    Parameters
+    ----------
+    bbox : `lsst.geom.Box2I`
+        Bounding box of the image.
+    coefficients : `numpy.ndarray`
+        Chebyshev coefficients of the correction, indexed by y and x order.
+
+    Returns
+    -------
+    apCorrMap : `lsst.afw.image.ApCorrMap`
+        Map with the correction and a zero correction uncertainty.
+    """
+    apCorrMap = afwImage.ApCorrMap()
+    apCorrMap["base_PsfFlux_instFlux"] = afwMath.ChebyshevBoundedField(bbox, coefficients)
+    apCorrMap["base_PsfFlux_instFluxErr"] = afwMath.ChebyshevBoundedField(bbox, np.zeros((1, 1)))
+    return apCorrMap
 
 
 def create_test_dia_objects(n_points, wcs, startPos=100):
@@ -215,10 +237,8 @@ class TestDiaForcedSource(unittest.TestCase):
             self.assertEqual(diaFS["visit"], self.exposure.visitInfo.id)
             self.assertEqual(diaFS["detector"], self.exposure.detector.getId())
 
-    def testBadFlagsRemoved(self):
-        """Test that forced sources on masked difference image pixels are
-        removed.
-        """
+    def _makeRowOfTestObjects(self):
+        """Make objects on a row of the test images, at x = 100 to 500."""
         pixels = [lsst.geom.Point2I(100 + 100*i, 200) for i in range(5)]
         points = [self.wcs.pixelToSky(lsst.geom.Point2D(pixel)) for pixel in pixels]
         test_objects = pd.DataFrame({
@@ -227,7 +247,13 @@ class TestDiaForcedSource(unittest.TestCase):
             "dec": [point.getDec().asDegrees() for point in points],
             "nDiaSources": 5,
         })
-        test_objects.set_index("diaObjectId", inplace=True, drop=False)
+        return test_objects.set_index("diaObjectId", drop=False), pixels
+
+    def testBadFlagsRemoved(self):
+        """Test that forced sources on masked difference image pixels are
+        removed.
+        """
+        test_objects, pixels = self._makeRowOfTestObjects()
         afwImage.Mask.addMaskPlane("SAT_TEMPLATE")
         # Objects 1-3 are masked on the difference image. Object 4 is masked
         # only on the direct image, which does not affect the selection.
@@ -245,6 +271,37 @@ class TestDiaForcedSource(unittest.TestCase):
         self.assertEqual(dfs.metadata["nRemovedBadFlaggedSources"], 3)
         self.assertEqual(len(dia_forced_sources.columns), self.expected_n_columns)
         self.assertFalse(any(column.startswith("base_PixelFlags") for column in dia_forced_sources.columns))
+
+    def testApCorr(self):
+        """Test that each image's aperture correction is applied to its
+        forced fluxes and errors.
+        """
+        test_objects, _ = self._makeRowOfTestObjects()
+
+        config = DiaForcedSourceTask.ConfigClass()
+        config.doApCorr = False
+        dfs_uncorrected = DiaForcedSourceTask(config=config)
+        uncorrected = dfs_uncorrected.run(
+            test_objects, self.updatedTestIds, self.exposure, self.diffim, IdGenerator())
+
+        diffimCorrection = 0.9
+        directCorrection = 0.8
+        self.diffim.info.setApCorrMap(make_ap_corr_map(self.diffim.getBBox(),
+                                                       np.array([[diffimCorrection]])))
+        self.exposure.info.setApCorrMap(make_ap_corr_map(self.exposure.getBBox(),
+                                                         np.array([[directCorrection]])))
+        dfs = DiaForcedSourceTask()
+        corrected = dfs.run(test_objects, None, self.exposure, self.diffim, IdGenerator())
+
+        self.assertEqual(len(corrected), 5)
+        self.assertEqual(dfs.metadata["nRemovedBadFlaggedSources"], 0)
+        self.assertEqual(len(corrected.columns), self.expected_n_columns)
+        for column, correction in [("psfFlux", diffimCorrection), ("psfFluxErr", diffimCorrection),
+                                   ("scienceFlux", directCorrection),
+                                   ("scienceFluxErr", directCorrection)]:
+            np.testing.assert_allclose(corrected[column].to_numpy(),
+                                       correction*uncorrected[column].to_numpy(),
+                                       rtol=1e-7, err_msg=column)
 
     def testUnknownBadFlag(self):
         """Test that a bad flag missing from the schema raises."""
