@@ -41,6 +41,8 @@ from lsst.utils.timer import timeMethod
 
 from lsst.pipe.tasks.schemaUtils import convertDataFrameToSdmSchema, readSdmSchemaFile
 
+from .utils import getAcceptedTrails
+
 _UNKNOWN_INSTRUMENT = "UNKNOWN"
 """Name of the template instrument when it is not known, as recorded by
 `lsst.images.DifferenceImageTemplateInfo`.
@@ -313,6 +315,8 @@ class TransformDiaSourceCatalogTask(TransformCatalogBaseTask):
                             diaSourceDf,
                             self.funcs,
                             dataId=None).df
+        if "trailAlgorithm" in df.columns:
+            applyTrailMeasurements(df, diaSourceDf)
         if self.config.doUseSchema:
             df = convertDataFrameToSdmSchema(self.schema, df, tableName="DiaSource")
 
@@ -382,6 +386,60 @@ class TransformDiaSourceCatalogTask(TransformCatalogBaseTask):
                 # Hard type the bit arrays.
                 value += (df[bit['name']]*2**bit['bit']).to_numpy().astype(np.uint64)
             df[outputFlag['columnName']] = value
+
+
+_TRAIL_VALUE_COLUMNS = ("trailFlux", "trailFluxErr", "trailRa", "trailRaErr", "trailDec", "trailDecErr",
+                        "trailLength", "trailLengthErr", "trailAngle", "trailAngleErr", "trailChi2")
+"""DiaSource trail columns that are NULL unless the trail fit is accepted.
+"""
+
+# DiaSource position columns and the Veres fields that replace them; both
+# use the same units.
+_TRAIL_POSITION_COLUMNS = (
+    ("x", "centroid_x"),
+    ("y", "centroid_y"),
+    ("xErr", "centroid_xErr"),
+    ("yErr", "centroid_yErr"),
+    ("ra", "ra"),
+    ("dec", "dec"),
+    ("raErr", "raErr"),
+    ("decErr", "decErr"),
+    ("ra_dec_Cov", "ra_dec_Cov"),
+)
+
+
+def applyTrailMeasurements(df, diaSourceDf):
+    """Remove the trail values of fits that are not accepted, and use the
+    trail position of accepted fits.
+
+    Parameters
+    ----------
+    df : `pandas.DataFrame`
+        Standardized DiaSources, modified in place.
+    diaSourceDf : `pandas.DataFrame`
+        Measured sources that ``df`` was computed from, row-matched to it.
+
+    Notes
+    -----
+    ``trailAlgorithm`` and ``trail_flag`` come from the Veres plugin's
+    ``algorithmKey`` and ``flag_algorithm``. The trail values and
+    ``trail_flag_edge`` are kept only for accepted fits; ``trailNdata`` is 0
+    otherwise.
+    """
+    if len(df) != len(diaSourceDf):
+        raise RuntimeError(f"{len(df)} DiaSources but {len(diaSourceDf)} measured sources.")
+    accepted = getAcceptedTrails(diaSourceDf)
+    veres = "ext_trailedSources_Veres_"
+    if "trail_flag_edge" in df.columns:
+        df["trail_flag_edge"] = accepted & df["trail_flag_edge"].to_numpy(dtype=bool)
+    if "trailNdata" in df.columns:
+        df["trailNdata"] = np.where(accepted, df["trailNdata"].to_numpy(), 0)
+    for column in _TRAIL_VALUE_COLUMNS:
+        if column in df.columns:
+            df[column] = np.where(accepted, df[column].to_numpy(dtype=float), np.nan)
+    for column, field in _TRAIL_POSITION_COLUMNS:
+        if column in df.columns:
+            df[column] = np.where(accepted, diaSourceDf[veres + field].to_numpy(), df[column].to_numpy())
 
 
 class UnpackApdbFlags:

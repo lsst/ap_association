@@ -5,4 +5,6 @@ flag_rename_rules:
     - ['slot_Centroid', 'centroid']
     - ['slot_PsfFlux', 'psfFlux']
     - ['slot_Shape', 'shape']
-    - ['ext_trailedSources_Naive', 'trail']
+    # Before the general rule, which would give trail_flag_algorithm.
+    - ['ext_trailedSources_Veres_flag_algorithm', 'trail_flag']
+    - ['ext_trailedSources_Veres', 'trail']

@@ -96,31 +96,31 @@ funcs:
     trailFlux:
         functor: LocalNanojansky
         args:
-            - ext_trailedSources_Naive_flux
-            - ext_trailedSources_Naive_fluxErr
+            - ext_trailedSources_Veres_instFlux
+            - ext_trailedSources_Veres_instFluxErr
             - base_LocalPhotoCalib
     trailFluxErr:
         functor: LocalNanojanskyErr
         args:
-            - ext_trailedSources_Naive_flux
-            - ext_trailedSources_Naive_fluxErr
+            - ext_trailedSources_Veres_instFlux
+            - ext_trailedSources_Veres_instFluxErr
             - base_LocalPhotoCalib
     trailRa:
         functor: Column
-        args: ext_trailedSources_Naive_ra
+        args: ext_trailedSources_Veres_ra
     trailRaErr:
         functor: Column
-        args: ext_trailedSources_Naive_raErr
+        args: ext_trailedSources_Veres_raErr
     trailDec:
         functor: Column
-        args: ext_trailedSources_Naive_dec
+        args: ext_trailedSources_Veres_dec
     trailDecErr:
         functor: Column
-        args: ext_trailedSources_Naive_decErr
+        args: ext_trailedSources_Veres_decErr
     trailLength:
         functor: ConvertPixelToArcseconds
         args:
-            - ext_trailedSources_Naive_length
+            - ext_trailedSources_Veres_length
             - base_LocalWcs_CDMatrix_1_1
             - base_LocalWcs_CDMatrix_1_2
             - base_LocalWcs_CDMatrix_2_1
@@ -128,7 +128,7 @@ funcs:
     trailLengthErr:
       functor: ConvertPixelToArcseconds
       args:
-         - ext_trailedSources_Naive_lengthErr
+         - ext_trailedSources_Veres_lengthErr
          - base_LocalWcs_CDMatrix_1_1
          - base_LocalWcs_CDMatrix_1_2
          - base_LocalWcs_CDMatrix_2_1
@@ -136,7 +136,7 @@ funcs:
     trailAngle:
         functor: ConvertDetectorAngleToPositionAngle
         args:
-            - ext_trailedSources_Naive_angle
+            - ext_trailedSources_Veres_angle
             - base_LocalWcs_CDMatrix_1_1
             - base_LocalWcs_CDMatrix_1_2
             - base_LocalWcs_CDMatrix_2_1
@@ -144,12 +144,18 @@ funcs:
     trailAngleErr:
         functor: ConvertDetectorAngleErrToPositionAngleErr
         args:
-            - ext_trailedSources_Naive_angleErr
+            - ext_trailedSources_Veres_angleErr
+    # TransformDiaSourceCatalogTask removes the trail values of fits that
+    # are not accepted.
     trailAlgorithm:
         functor: Column
-        args: ext_trailedSources_Naive_algorithmKey
-    # trailChi2 not implemented
-    # trailNdata not implemented
+        args: ext_trailedSources_Veres_algorithmKey
+    trailChi2:
+        functor: Column
+        args: ext_trailedSources_Veres_chi2
+    trailNdata:
+        functor: Column
+        args: ext_trailedSources_Veres_npixels
     dipoleMeanFlux:
         functor: LocalDipoleMeanFlux
         args:
