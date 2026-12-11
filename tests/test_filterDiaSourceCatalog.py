@@ -74,18 +74,14 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
                         "centered at DiaSource position.")
         schema.addField("ip_diffim_forced_PsfFlux_instFluxErr", type="F",
                         doc="Estimated uncertainty of ip_diffim_forced_PsfFlux_instFlux.")
-        schema.addField('ext_trailedSources_Naive_flag', type="Flag",
-                        doc="General trail measurement failure flag")
-        schema.addField('ext_trailedSources_Naive_flag_off_image', type="Flag",
-                        doc="Trail extends off image")
-        schema.addField('ext_trailedSources_Naive_flag_suspect_long_trail',
-                        type="Flag", doc="Trail length is greater than three times the psf radius")
-        schema.addField('ext_trailedSources_Naive_flag_edge', type="Flag",
-                        doc="Trail contains edge pixels")
-        schema.addField('ext_trailedSources_Naive_flag_nan', type="Flag",
-                        doc="One or more trail coordinates are missing")
-        schema.addField('ext_trailedSources_Naive_length', type="F",
+        schema.addField('ext_trailedSources_Veres_flag_algorithm', type="Flag",
+                        doc="Final trail algorithm failed or its result was rejected")
+        schema.addField('ext_trailedSources_Veres_flag_edge', type="Flag",
+                        doc="A fitted end point is off the image or on an EDGE pixel")
+        schema.addField('ext_trailedSources_Veres_length', type="F",
                         doc="Length of the source trail")
+        schema.addField('ext_trailedSources_Veres_algorithmKey', type="I",
+                        doc="Final trail algorithm, 3 for the trail fit")
         schema.addField("reliability", type="F",
                         doc="Reliability of the source")
         schema.addField("reliabilityVersion", type=str, size=7,
@@ -117,22 +113,22 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
             if (-0.5 * i)/1.01 < self.config.minAllowedDirectSnr:
                 self.nRemovedNegativeSources += 1
 
-        # The last 10 sources will all contained trail length measurements,
-        # increasing in size by 1.5 arcseconds. Only the last three will have
-        # lengths which are too long and will be filtered out.
+        # The last 10 sources all have accepted trail fits, increasing in
+        # length by 1.5 arcseconds. Only the last two are too long and will
+        # be filtered out.
         self.nFilteredTrailedSources = 0
         trail_offset = negativeSources_offset + self.nNegativeSources
         for i, srcIdx in enumerate(range(trail_offset, trail_offset+self.nTrailedSources)):
-            self.diaSourceCat[srcIdx]["ext_trailedSources_Naive_length"] = 1.5*(i+1)/self.pixelScale
+            self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_algorithmKey"] = 3
+            self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_length"] = 1.5*(i+1)/self.pixelScale
             if 1.5*(i+1) > 36000/3600.0/24.0 * 30.0:
                 self.nFilteredTrailedSources += 1
-        # Setting a combination of flags for filtering in tests
-        self.diaSourceCat[trail_offset+1]["ext_trailedSources_Naive_flag_off_image"] = True
-        self.diaSourceCat[trail_offset+2]["ext_trailedSources_Naive_flag_suspect_long_trail"] = True
-        self.diaSourceCat[trail_offset+2]["ext_trailedSources_Naive_flag_edge"] = True
-        # As only two of these flags are set, the total number of filtered
-        # sources will be self.nFilteredTrailedSources + 2
-        self.nFilteredTrailedSources += 2
+        # An accepted trail that touches the edge is filtered out.
+        self.diaSourceCat[trail_offset+1]["ext_trailedSources_Veres_flag_edge"] = True
+        self.nFilteredTrailedSources += 1
+        # A rejected trail is not filtered out, even if it touches the edge.
+        self.diaSourceCat[trail_offset+2]["ext_trailedSources_Veres_flag_edge"] = True
+        self.diaSourceCat[trail_offset+2]["ext_trailedSources_Veres_flag_algorithm"] = True
 
         mjd = 57071.0
         self.utc_jd = mjd + 2_400_000.5 - 35.0 / (24.0 * 60.0 * 60.0)
@@ -293,9 +289,8 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
     def test_run_with_filter_trailed_sources_only(self):
         """Test that when only the trail filter is turned on the correct number
         of sources are filtered out. The filtered sources should be the last
-        three sources which have long trails, one source where both the suspect
-        trail and edge trail flag are set, and one source where off_image is
-        set. All sky objects should remain in the catalog.
+        two sources, which have long trails, and the accepted trail that
+        touches the edge. All sky objects should remain in the catalog.
         """
         self.config.doRemoveSkySources = False
         self.config.badFlagList = []
@@ -309,7 +304,7 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         self.assertEqual(len(self.diaSourceCat), self.nSources)
 
     def test_run_with_all_filters(self):
-        """Test that all sources are filtered out correctly. Only 15 sources
+        """Test that all sources are filtered out correctly. Only 16 sources
         should remain in the catalog after filtering.
         """
         self.config.doRemoveSkySources = True
@@ -329,10 +324,10 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         # 5 filtered out sky sources
         # 6 filtered out sources with cosmic ray detections
         # 2 filtered out negative sources
-        # 4 filtered out trailed sources, 2 with long trails 2 with flags
-        # 15 sources left
+        # 3 filtered out trailed sources, 2 with long trails 1 touching the edge
+        # 16 sources left
         self.assertEqual(len(result.filteredDiaSourceCat), nExpectedFilteredSources)
-        # 17 sources rejected, 4 trailed sources not included, 13 rejected sources in catalog.
+        # 13 rejected sources in catalog; trailed sources are not included.
         self.assertEqual(len(result.rejectedDiaSources), nExpectedRejectedSources)
         self.assertEqual(len(self.diaSourceCat), self.nSources)
 
@@ -380,21 +375,36 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         nExpectedFiltered = self.nSources - self.nCrCenterSources - nCentroidFlagged
         self.assertEqual(len(result.filteredDiaSourceCat), nExpectedFiltered)
 
-    def test_check_dia_source_trail_bbox_no_flag(self):
-        """Test that sources without ext_trailedSources_Naive_flag are not
-        flagged by the bbox check, regardless of bbox size.
+    def test_check_dia_source_trail_rejected(self):
+        """Test that a long trail fit that was rejected or not attempted
+        does not remove a source.
+        """
+        task = FilterDiaSourceCatalogTask(config=self.config)
+        exposure_time = self.visitInfo.getExposureTime()
+        srcIdx = 0
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_length"] = 1000.0
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_flag_algorithm"] = True
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_flag_edge"] = True
+        self.assertFalse(task._check_dia_source_trail(self.diaSourceCat, exposure_time)[srcIdx])
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_algorithmKey"] = 3
+        self.assertFalse(task._check_dia_source_trail(self.diaSourceCat, exposure_time)[srcIdx])
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_flag_algorithm"] = False
+        self.assertTrue(task._check_dia_source_trail(self.diaSourceCat, exposure_time)[srcIdx])
+
+    def test_check_dia_source_trail_bbox_small(self):
+        """Test that sources with small bounding boxes are not flagged by the
+        bbox check.
         """
         self.config.doTrailedSourceFilter = True
         task = FilterDiaSourceCatalogTask(config=self.config)
         exposure_time = self.visitInfo.getExposureTime()
-        # None of the sources have the trail flag set by default
         bbox_mask = task._check_dia_source_trail_bbox(self.diaSourceCat, exposure_time)
         self.assertEqual(np.sum(bbox_mask), 0)
 
-    def test_check_dia_source_trail_bbox_no_flag_large_bbox(self):
-        """Test that sources without ext_trailedSources_Naive_flag are not
-        flagged by the bbox check even when the bounding box is large enough
-        that it would otherwise trigger the bbox filter.
+    def test_check_dia_source_trail_bbox_accepted_large_bbox(self):
+        """Test that sources with an accepted trail are not flagged by the
+        bbox check even when the bounding box is large enough that it would
+        otherwise trigger the bbox filter.
         """
         self.config.doTrailedSourceFilter = True
         task = FilterDiaSourceCatalogTask(config=self.config)
@@ -402,38 +412,39 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         pixelScale = task._estimate_pixel_scale(self.diaSourceCat)
         max_length_pixels = self.config.max_trail_length * exposure_time / pixelScale
 
-        # Give source 0 a large footprint exceeding the threshold, but do NOT
-        # set ext_trailedSources_Naive_flag — the bbox check should be skipped.
+        # Give source 0 an accepted trail and a footprint exceeding the
+        # threshold; the bbox check should be skipped.
         srcIdx = 0
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_algorithmKey"] = 3
         largeSpan = afwGeom.SpanSet(
             geom.Box2I(geom.Point2I(0, 0),
                        geom.Extent2I(int(max_length_pixels) + 10, 5))
         )
         footprint = afwDetect.Footprint(largeSpan)
         self.diaSourceCat[srcIdx].setFootprint(footprint)
-        self.assertFalse(self.diaSourceCat[srcIdx]["ext_trailedSources_Naive_flag"])
 
         bbox_mask = task._check_dia_source_trail_bbox(self.diaSourceCat, exposure_time)
         self.assertFalse(bbox_mask[srcIdx])
         self.assertEqual(np.sum(bbox_mask), 0)
 
-    def test_check_dia_source_trail_bbox_flag_small_bbox(self):
-        """Test that sources with ext_trailedSources_Naive_flag set but a small bounding
+    def test_check_dia_source_trail_bbox_rejected_small_bbox(self):
+        """Test that sources with a rejected trail fit but a small bounding
         box are not flagged.
         """
         self.config.doTrailedSourceFilter = True
         task = FilterDiaSourceCatalogTask(config=self.config)
         exposure_time = self.visitInfo.getExposureTime()
-        # Set the trail flag on a source with a small footprint (PSF-sized)
-        self.diaSourceCat[0]["ext_trailedSources_Naive_flag"] = True
+        # Reject the trail fit of a source with a small footprint (PSF-sized)
+        self.diaSourceCat[0]["ext_trailedSources_Veres_algorithmKey"] = 3
+        self.diaSourceCat[0]["ext_trailedSources_Veres_flag_algorithm"] = True
         bbox_mask = task._check_dia_source_trail_bbox(self.diaSourceCat, exposure_time)
         # The default PSF footprint is small (~7 pixels), well below the
         # threshold for max_trail_length * exposure_time / pixelScale
         self.assertFalse(bbox_mask[0])
 
-    def test_check_dia_source_trail_bbox_flag_large_bbox(self):
-        """Test that sources with ext_trailedSources_Naive_flag set and a
-        large bounding box are flagged.
+    def test_check_dia_source_trail_bbox_rejected_large_bbox(self):
+        """Test that sources with a rejected trail fit and a large bounding
+        box are flagged.
         """
         self.config.doTrailedSourceFilter = True
         task = FilterDiaSourceCatalogTask(config=self.config)
@@ -441,9 +452,10 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         pixelScale = task._estimate_pixel_scale(self.diaSourceCat)
         max_length_pixels = self.config.max_trail_length * exposure_time / pixelScale
 
-        # Set the trail flag on a source and give it a large footprint
+        # Reject the trail fit of a source and give it a large footprint
         srcIdx = 0
-        self.diaSourceCat[srcIdx]["ext_trailedSources_Naive_flag"] = True
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_algorithmKey"] = 3
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_flag_algorithm"] = True
         largeSpan = afwGeom.SpanSet(
             geom.Box2I(geom.Point2I(0, 0),
                        geom.Extent2I(int(max_length_pixels) + 10, 5))
@@ -465,7 +477,8 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         max_length_pixels = self.config.max_trail_length * exposure_time / pixelScale
 
         srcIdx = 1
-        self.diaSourceCat[srcIdx]["ext_trailedSources_Naive_flag"] = True
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_algorithmKey"] = 3
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_flag_algorithm"] = True
         # Create a bbox whose individual sides are below max_length_pixels
         # but whose diagonal exceeds it.
         side = int(max_length_pixels * 0.8)
@@ -493,10 +506,11 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         pixelScale = task._estimate_pixel_scale(self.diaSourceCat)
         max_length_pixels = self.config.max_trail_length * exposure_time / pixelScale
 
-        # Set the trail flag and give a large footprint to a source that
-        # wouldn't be caught by the trail length check (first source).
+        # Reject the trail fit of a source and give it a large footprint
+        # (first source).
         srcIdx = 0
-        self.diaSourceCat[srcIdx]["ext_trailedSources_Naive_flag"] = True
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_algorithmKey"] = 3
+        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_flag_algorithm"] = True
         largeSpan = afwGeom.SpanSet(
             geom.Box2I(geom.Point2I(0, 0),
                        geom.Extent2I(int(max_length_pixels) + 10, 5))
