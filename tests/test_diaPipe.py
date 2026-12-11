@@ -867,6 +867,17 @@ class TestDiaPipelineTask(unittest.TestCase):
         # All diaObjects should be dropped for the diaSource catalog that has all NaN values for the flags
         self.assertTrue(diaObjectsNaNSelection.empty)
 
+        # A diaSource without a trail length is not trailed.
+        diaSourcesNoTrail = diaSources.copy()
+        diaSourcesNoTrail["trailLength"] = np.nan
+        self.assertTrue(diaObjects.equals(task._selectGoodDiaObjects(diaObjects, diaSourcesNoTrail)))
+        diaSourcesNoTrail["trailLength"] = diaSourcesNoTrail["trailLength"].astype("Float64")
+        diaSourcesNoTrail["trailLength"] = pd.NA
+        self.assertTrue(diaObjects.equals(task._selectGoodDiaObjects(diaObjects, diaSourcesNoTrail)))
+        diaSourcesLongTrail = diaSources.copy()
+        diaSourcesLongTrail["trailLength"] = 2*trailLengthThreshold
+        self.assertTrue(task._selectGoodDiaObjects(diaObjects, diaSourcesLongTrail).empty)
+
     def test_selectGoodObjectsWithWrongFlags(self):
         """Test the diaObject selection funtion used for forced photometry.
         """

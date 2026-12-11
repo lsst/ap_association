@@ -1003,7 +1003,9 @@ class DiaPipelineTask(pipeBase.PipelineTask):
                 raise RuntimeError("Required column '%s' missing from diaSource table." % col)
 
         rel_ok = diaSources["reliability"] >= self.config.forcedReliabilityThreshold
-        trailed_ok = diaSources["trailLength"] <= self.config.forcedTrailLengthThreshold
+        # A DiaSource without a trail length is not trailed.
+        trailLength = diaSources["trailLength"].to_numpy(dtype=float, na_value=np.nan)
+        trailed_ok = ~(trailLength > self.config.forcedTrailLengthThreshold)
         badFlags = [f for f in self.config.forcedBadFlags if f in diaSources.columns]
         if badFlags:
             self.log.info("Excluding diaSources with %s flags set when calculating"
