@@ -32,6 +32,7 @@ import numpy as np
 
 from lsst.resources import ResourcePath
 from lsst.daf.base import DateTime
+import lsst.afw.table as afwTable
 import lsst.pex.config as pexConfig
 import lsst.pipe.base as pipeBase
 import lsst.pipe.base.connectionTypes as connTypes
@@ -274,6 +275,7 @@ class TransformDiaSourceCatalogTask(TransformCatalogBaseTask):
             "Transforming/standardizing the DiaSource table for visit,detector: %i, %i",
             diffIm.visitInfo.id, diffIm.detector.getId())
 
+        diaSourceCat = useTrailCentroids(diaSourceCat, diffIm.getWcs())
         diaSourceDf = diaSourceCat.asAstropy().to_pandas()
         if self.config.doRemoveSkySources:
             diaSourceDf = diaSourceDf[~diaSourceDf["sky_source"]]
@@ -315,8 +317,6 @@ class TransformDiaSourceCatalogTask(TransformCatalogBaseTask):
                             diaSourceDf,
                             self.funcs,
                             dataId=None).df
-        if "trailAlgorithm" in df.columns:
-            applyTrailMeasurements(df, diaSourceDf)
         if self.config.doUseSchema:
             df = convertDataFrameToSdmSchema(self.schema, df, tableName="DiaSource")
 
@@ -388,58 +388,42 @@ class TransformDiaSourceCatalogTask(TransformCatalogBaseTask):
             df[outputFlag['columnName']] = value
 
 
-_TRAIL_VALUE_COLUMNS = ("trailFlux", "trailFluxErr", "trailRa", "trailRaErr", "trailDec", "trailDecErr",
-                        "trailLength", "trailLengthErr", "trailAngle", "trailAngleErr", "trailChi2")
-"""DiaSource trail columns that are NULL unless the trail fit is accepted.
-"""
-
-# DiaSource position columns and the Veres fields that replace them; both
-# use the same units.
-_TRAIL_POSITION_COLUMNS = (
-    ("x", "centroid_x"),
-    ("y", "centroid_y"),
-    ("xErr", "centroid_xErr"),
-    ("yErr", "centroid_yErr"),
-    ("ra", "ra"),
-    ("dec", "dec"),
-    ("raErr", "raErr"),
-    ("decErr", "decErr"),
-    ("ra_dec_Cov", "ra_dec_Cov"),
-)
-
-
-def applyTrailMeasurements(df, diaSourceDf):
-    """Remove the trail values of fits that are not accepted, and use the
-    trail position of accepted fits.
+def useTrailCentroids(catalog, wcs):
+    """Return the catalog with the trail centroid of accepted trail fits as
+    the source centroid, and the sky coordinates that follow from it.
 
     Parameters
     ----------
-    df : `pandas.DataFrame`
-        Standardized DiaSources, modified in place.
-    diaSourceDf : `pandas.DataFrame`
-        Measured sources that ``df`` was computed from, row-matched to it.
+    catalog : `lsst.afw.table.SourceCatalog`
+        Sources, usually measured by the ``ext_trailedSources_Veres``
+        plugin. It is not modified.
+    wcs : `lsst.afw.geom.SkyWcs`
+        WCS of the image the sources were measured on.
 
-    Notes
-    -----
-    ``trailAlgorithm`` and ``trail_flag`` come from the Veres plugin's
-    ``algorithmKey`` and ``flag_algorithm``. The trail values and
-    ``trail_flag_edge`` are kept only for accepted fits; ``trailNdata`` is 0
-    otherwise.
+    Returns
+    -------
+    catalog : `lsst.afw.table.SourceCatalog`
+        A copy of ``catalog`` with the centroid slot and coordinates of
+        accepted trail fits replaced, or ``catalog`` itself if it has no
+        accepted trail fits or no Veres fields.
     """
-    if len(df) != len(diaSourceDf):
-        raise RuntimeError(f"{len(df)} DiaSources but {len(diaSourceDf)} measured sources.")
-    accepted = getAcceptedTrails(diaSourceDf)
-    veres = "ext_trailedSources_Veres_"
-    if "trail_flag_edge" in df.columns:
-        df["trail_flag_edge"] = accepted & df["trail_flag_edge"].to_numpy(dtype=bool)
-    if "trailNdata" in df.columns:
-        df["trailNdata"] = np.where(accepted, df["trailNdata"].to_numpy(), 0)
-    for column in _TRAIL_VALUE_COLUMNS:
-        if column in df.columns:
-            df[column] = np.where(accepted, df[column].to_numpy(dtype=float), np.nan)
-    for column, field in _TRAIL_POSITION_COLUMNS:
-        if column in df.columns:
-            df[column] = np.where(accepted, diaSourceDf[veres + field].to_numpy(), df[column].to_numpy())
+    if "ext_trailedSources_Veres_algorithmKey" not in catalog.schema:
+        return catalog
+    accepted = getAcceptedTrails(catalog)
+    if not accepted.any():
+        return catalog
+    catalog = catalog.copy(deep=True)
+    trail = catalog.schema["ext_trailedSources_Veres_centroid"]
+    trailKey = afwTable.Point2DKey(trail)
+    trailErrKey = afwTable.CovarianceMatrix2dKey(trail, ["x", "y"])
+    slot = catalog.getCentroidSlot()
+    # Only over-write centroid measurements for records of accepted trails.
+    records = [catalog[i] for i in np.flatnonzero(accepted)]
+    for record in records:
+        record.set(slot.getMeasKey(), record.get(trailKey))
+        record.set(slot.getErrKey(), record.get(trailErrKey).astype(np.float32))
+    afwTable.updateSourceCoords(wcs, records, include_covariance=True)
+    return catalog
 
 
 class UnpackApdbFlags:

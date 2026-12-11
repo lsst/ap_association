@@ -145,8 +145,6 @@ funcs:
         functor: ConvertDetectorAngleErrToPositionAngleErr
         args:
             - ext_trailedSources_Veres_angleErr
-    # TransformDiaSourceCatalogTask removes the trail values of fits that
-    # are not accepted.
     trailAlgorithm:
         functor: Column
         args: ext_trailedSources_Veres_algorithmKey

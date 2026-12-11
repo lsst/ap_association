@@ -24,19 +24,19 @@ import unittest
 from unittest import mock
 
 import numpy as np
-import pandas as pd
 
 from lsst.ap.association.transformDiaSourceCatalog import (TransformDiaSourceCatalogConfig,
                                                            TransformDiaSourceCatalogTask)
 from lsst.afw.cameraGeom.testUtils import DetectorWrapper
 import lsst.daf.base as dafBase
 import lsst.afw.image as afwImage
+import lsst.afw.table as afwTable
 import lsst.geom as geom
 import lsst.meas.base.tests as measTests
 from lsst.pipe.base import Struct
 import lsst.utils.tests
 
-from lsst.ap.association.transformDiaSourceCatalog import UnpackApdbFlags, applyTrailMeasurements
+from lsst.ap.association.transformDiaSourceCatalog import UnpackApdbFlags, useTrailCentroids
 
 TESTDIR = os.path.abspath(os.path.dirname(__file__))
 
@@ -256,86 +256,17 @@ class TestTransformDiaSourceCatalogTask(unittest.TestCase):
                          np.uint64(5))
 
 
-class TestApplyTrailMeasurements(unittest.TestCase):
-    """Test the trail columns and positions of standardized DiaSources.
+class TestTrailCentroids(unittest.TestCase):
+    """Test the use of trail centroids for DiaSources with accepted trail
+    fits.
     """
 
-    def _makeInputs(self):
-        """Return measured sources and DiaSources for five sources: Naive
-        only, Naive failed, Naive could not run, Veres rejected, and Veres
-        accepted.
+    def _makeCatalog(self):
+        """Return an exposure and six sources: two sky sources, two without a
+        trail fit, a rejected fit, and an accepted fit.
         """
-        diaSourceDf = pd.DataFrame({
-            "ext_trailedSources_Veres_algorithmKey": [1, 2, 0, 3, 3],
-            "ext_trailedSources_Veres_flag_algorithm": [False, True, True, True, False],
-            "ext_trailedSources_Veres_centroid_x": [np.nan, np.nan, np.nan, 5.0, 15.0],
-            "ext_trailedSources_Veres_centroid_y": [np.nan, np.nan, np.nan, 6.0, 16.0],
-            "ext_trailedSources_Veres_centroid_xErr": [np.nan, np.nan, np.nan, 0.5, 0.25],
-            "ext_trailedSources_Veres_centroid_yErr": [np.nan, np.nan, np.nan, 0.5, 0.75],
-            "ext_trailedSources_Veres_ra": [np.nan, np.nan, np.nan, 10.0, 20.0],
-            "ext_trailedSources_Veres_dec": [np.nan, np.nan, np.nan, -10.0, -20.0],
-            "ext_trailedSources_Veres_raErr": [np.nan, np.nan, np.nan, 1e-4, 2e-4],
-            "ext_trailedSources_Veres_decErr": [np.nan, np.nan, np.nan, 1e-4, 3e-4],
-            "ext_trailedSources_Veres_ra_dec_Cov": [np.nan, np.nan, np.nan, 1e-9, 1e-8],
-        }, index=[3, 4, 7, 8, 9])
-        df = pd.DataFrame({
-            "x": [1.0, 2.0, 3.0, 4.0, 5.0],
-            "y": [1.5, 2.5, 3.5, 4.5, 5.5],
-            "xErr": [0.1]*5,
-            "yErr": [0.2]*5,
-            "ra": [1.0, 2.0, 3.0, 4.0, 5.0],
-            "dec": [-1.0, -2.0, -3.0, -4.0, -5.0],
-            "raErr": [1e-5]*5,
-            "decErr": [2e-5]*5,
-            "ra_dec_Cov": [1e-11]*5,
-            "trailAlgorithm": [1, 2, 0, 3, 3],
-            "trailLength": [3.0, np.nan, np.nan, 40.0, 12.0],
-            "trailFlux": [10.0, np.nan, np.nan, 20.0, 30.0],
-            "trailNdata": [0, 0, 0, 400, 200],
-            "trail_flag": [False, True, True, True, False],
-            "trail_flag_edge": [False, False, False, True, True],
-        })
-        return df, diaSourceDf
-
-    def test_apply(self):
-        """Test the trail states and positions of each kind of source.
-        """
-        df, diaSourceDf = self._makeInputs()
-        before = df.copy()
-        applyTrailMeasurements(df, diaSourceDf)
-
-        # trailAlgorithm and trail_flag come from the plugin unchanged.
-        np.testing.assert_array_equal(df["trailAlgorithm"], before["trailAlgorithm"])
-        np.testing.assert_array_equal(df["trail_flag"], before["trail_flag"])
-        np.testing.assert_array_equal(df["trail_flag_edge"], [False, False, False, False, True])
-        np.testing.assert_array_equal(df["trailNdata"], [0, 0, 0, 0, 200])
-        np.testing.assert_array_equal(df["trailLength"], [np.nan, np.nan, np.nan, np.nan, 12.0])
-        np.testing.assert_array_equal(df["trailFlux"], [np.nan, np.nan, np.nan, np.nan, 30.0])
-
-        # Only the accepted fit replaces the position.
-        for column in before.columns[:9]:
-            np.testing.assert_array_equal(df[column][:4], before[column][:4], err_msg=column)
-        accepted = df.iloc[4]
-        self.assertEqual((accepted["x"], accepted["y"]), (15.0, 16.0))
-        self.assertEqual((accepted["xErr"], accepted["yErr"]), (0.25, 0.75))
-        self.assertEqual((accepted["ra"], accepted["dec"]), (20.0, -20.0))
-        self.assertEqual((accepted["raErr"], accepted["decErr"]), (2e-4, 3e-4))
-        self.assertEqual(accepted["ra_dec_Cov"], 1e-8)
-
-    def test_length_mismatch(self):
-        """Test that DiaSources must be row-matched to the measured sources.
-        """
-        df, diaSourceDf = self._makeInputs()
-        with self.assertRaises(RuntimeError):
-            applyTrailMeasurements(df, diaSourceDf.iloc[1:])
-
-    def test_run(self):
-        """Test that the task applies the trail columns after removing sky
-        sources.
-        """
-        nSources = 6
         dataset = measTests.TestDataset(geom.Box2I(geom.Point2I(0, 0), geom.Extent2I(200, 200)))
-        for srcIdx in range(nSources):
+        for srcIdx in range(6):
             dataset.addSource(100000.0, geom.Point2D(20*srcIdx + 20, 100))
         schema = dataset.makeMinimalSchema()
         schema.addField("base_PixelFlags_flag", type="Flag")
@@ -346,8 +277,8 @@ class TestApplyTrailMeasurements(unittest.TestCase):
                         doc="Final trail algorithm failed.")
         schema.addField("ext_trailedSources_Veres_length", type="D", doc="Veres length.")
         schema.addField("ext_trailedSources_Veres_npixels", type="I", doc="Veres pixels.")
-        schema.addField("ext_trailedSources_Veres_centroid_x", type="D", doc="Veres x.")
-        schema.addField("ext_trailedSources_Veres_centroid_y", type="D", doc="Veres y.")
+        for name in ["x", "y", "xErr", "yErr", "x_y_Cov"]:
+            schema.addField(f"ext_trailedSources_Veres_centroid_{name}", type="D", doc=f"Veres {name}.")
         exposure, catalog = dataset.realize(10.0, schema, randomSeed=1234)
         exposure.info.setVisitInfo(afwImage.VisitInfo(id=1, exposureTime=30.,
                                                       date=dafBase.DateTime(nsecs=1400000000 * 10**9)))
@@ -355,28 +286,75 @@ class TestApplyTrailMeasurements(unittest.TestCase):
         for i, record in enumerate(catalog):
             record["sky_source"] = i < 2
             record["ext_trailedSources_Veres_algorithmKey"] = 1
-        # The last source has an accepted fit.
-        record["ext_trailedSources_Veres_algorithmKey"] = 3
-        record["ext_trailedSources_Veres_length"] = 12.0
-        record["ext_trailedSources_Veres_npixels"] = 300
-        record["ext_trailedSources_Veres_centroid_x"] = 121.5
-        record["ext_trailedSources_Veres_centroid_y"] = 98.5
+        for record, flag in [(catalog[4], True), (catalog[5], False)]:
+            record["ext_trailedSources_Veres_algorithmKey"] = 3
+            record["ext_trailedSources_Veres_flag_algorithm"] = flag
+            record["ext_trailedSources_Veres_centroid_x"] = record.getX() + 1.5
+            record["ext_trailedSources_Veres_centroid_y"] = record.getY() - 1.5
+            record["ext_trailedSources_Veres_centroid_xErr"] = 0.2
+            record["ext_trailedSources_Veres_centroid_yErr"] = 0.3
+            record["ext_trailedSources_Veres_centroid_x_y_Cov"] = 0.01
+        # Values of a fit that is not accepted are cleared by the plugin.
+        catalog[5]["ext_trailedSources_Veres_length"] = 12.0
+        catalog[5]["ext_trailedSources_Veres_npixels"] = 300
+        return exposure, catalog
 
+    def test_useTrailCentroids(self):
+        """Test that only accepted fits change the centroid and coordinates.
+        """
+        exposure, catalog = self._makeCatalog()
+        before = catalog.copy(deep=True)
+        wcs = exposure.getWcs()
+        result = useTrailCentroids(catalog, wcs)
+
+        # The input is not modified.
+        np.testing.assert_array_equal(catalog["slot_Centroid_x"], before["slot_Centroid_x"])
+        for i in range(5):
+            self.assertEqual(result[i].getCentroid(), before[i].getCentroid())
+            self.assertEqual(result[i].getCoord(), before[i].getCoord())
+        accepted = result[5]
+        trail = geom.Point2D(accepted["ext_trailedSources_Veres_centroid_x"],
+                             accepted["ext_trailedSources_Veres_centroid_y"])
+        self.assertEqual(accepted.getCentroid(), trail)
+        np.testing.assert_allclose(accepted.getCentroidErr(), [[0.04, 0.01], [0.01, 0.09]], rtol=1e-6)
+        self.assertEqual(accepted.getCoord(), wcs.pixelToSky(trail))
+        jacobian = wcs.linearizePixelToSky(trail, geom.radians).getLinear().getMatrix()
+        skyCov = jacobian @ np.array([[0.04, 0.01], [0.01, 0.09]]) @ jacobian.T
+        self.assertAlmostEqual(accepted["coord_raErr"], np.sqrt(skyCov[0, 0]), delta=1e-6*skyCov[0, 0]**0.5)
+        self.assertAlmostEqual(accepted["coord_decErr"], np.sqrt(skyCov[1, 1]), delta=1e-6*skyCov[1, 1]**0.5)
+
+        # Without accepted fits, or without trail fields, nothing is copied.
+        notAccepted = before[:5].copy(deep=True)
+        self.assertIs(useTrailCentroids(notAccepted, wcs), notAccepted)
+        plain = afwTable.SourceCatalog(measTests.TestDataset.makeMinimalSchema())
+        self.assertIs(useTrailCentroids(plain, wcs), plain)
+
+    def test_run(self):
+        """Test that the task reports the trail values and centroid of the
+        accepted fit only.
+        """
+        exposure, catalog = self._makeCatalog()
         config = TransformDiaSourceCatalogConfig()
         config.flagMap = os.path.join(TESTDIR, "data", "test-flag-map.yaml")
         config.functorFile = os.path.join(TESTDIR, "data", "testDiaSourceTrail.yaml")
         config.doRemoveSkySources = True
-        task = TransformDiaSourceCatalogTask(initInputs={"diaSourceSchema": Struct(schema=schema)},
+        task = TransformDiaSourceCatalogTask(initInputs={"diaSourceSchema": Struct(schema=catalog.schema)},
                                              config=config)
         result = task.run(catalog, exposure, "g").diaSourceTable
 
-        self.assertEqual(len(result), nSources - 2)
-        np.testing.assert_array_equal(result["trailAlgorithm"], [1, 1, 1, 3])
-        np.testing.assert_array_equal(result["trail_flag"], [False, False, False, False])
+        self.assertEqual(len(result), 4)
+        np.testing.assert_array_equal(result["trailAlgorithm"], [1, 1, 3, 3])
+        np.testing.assert_array_equal(result["trail_flag"], [False, False, True, False])
         np.testing.assert_array_equal(result["trailLength"], [np.nan, np.nan, np.nan, 12.0])
         np.testing.assert_array_equal(result["trailNdata"], [0, 0, 0, 300])
         np.testing.assert_array_equal(result["x"][:3], catalog["slot_Centroid_x"][2:5])
-        self.assertEqual((result["x"].iloc[3], result["y"].iloc[3]), (121.5, 98.5))
+        accepted = catalog[5]
+        self.assertEqual((result["x"].iloc[3], result["y"].iloc[3]),
+                         (accepted["ext_trailedSources_Veres_centroid_x"],
+                          accepted["ext_trailedSources_Veres_centroid_y"]))
+        sky = exposure.getWcs().pixelToSky(result["x"].iloc[3], result["y"].iloc[3])
+        self.assertAlmostEqual(result["ra"].iloc[3], sky.getRa().asDegrees(), places=10)
+        self.assertAlmostEqual(result["dec"].iloc[3], sky.getDec().asDegrees(), places=10)
 
 
 class MemoryTester(lsst.utils.tests.MemoryTestCase):
