@@ -238,8 +238,9 @@ class DiaPipelineConnections(
             # If this is set, the complete history will be read from the APDB
             # during association and the preloaded catalogs will not be used.
             self.inputs.remove("preloadedDiaObjects")
-            self.inputs.remove("preloadedDiaSources")
             self.inputs.remove("preloadedDiaForcedSources")
+        if config.doReloadDiaSources or config.doReloadAllApdbCatalogs:
+            self.inputs.remove("preloadedDiaSources")
 
     def adjustQuantum(self, inputs, outputs, label, dataId):
         """Override to make adjustments to `lsst.daf.butler.DatasetRef` objects
@@ -367,8 +368,16 @@ class DiaPipelineConfig(pipeBase.PipelineTaskConfig,
         default=True,
         doc="Drop preloaded DiaObjects and reload them from the APDB?"
             "Used in production when the very latest objects from the APDB "
-            "are needed. Ignored and superceded if `doReloadAllApdbCatalogs` "
+            "are needed. Ignored and superseded if `doReloadAllApdbCatalogs` "
             "is set.",
+    )
+    doReloadDiaSources = pexConfig.Field(
+        dtype=bool,
+        default=True,
+        doc="Read the DiaSource history from the APDB during association, "
+            "instead of using the catalog from preload? If unset, "
+            "`LoadDiaCatalogsConfig.doLoadDiaSources` must be set. Ignored and "
+            "superseded if `doReloadAllApdbCatalogs` is set.",
     )
     doReloadAllApdbCatalogs = pexConfig.Field(
         dtype=bool,
@@ -635,8 +644,8 @@ class DiaPipelineTask(pipeBase.PipelineTask):
             Previously detected DiaObjects, loaded from the APDB.
             `None` if ``doReloadAllApdbCatalogs`` is set.
         preloadedDiaSources : `pandas.DataFrame`, optional
-            Previously detected DiaSources, loaded from the APDB.
-            `None` if ``doReloadAllApdbCatalogs`` is set.
+            Previously detected DiaSources, loaded from the APDB. None if
+            ``doReloadDiaSources`` or ``doReloadAllApdbCatalogs`` is set.
         preloadedDiaForcedSources : `pandas.DataFrame`, optional
             Catalog of previously detected forced DiaSources, from the APDB.
             `None` if ``doReloadAllApdbCatalogs`` is set.
@@ -716,10 +725,10 @@ class DiaPipelineTask(pipeBase.PipelineTask):
         else:
             self.metadata["loadDiaObjectsDuration"] = -1
 
-        if self.config.doReloadAllApdbCatalogs:
-            # The metadata time records must use the same names as
-            # LoadDiaCatalogsTask to keep the metrics upload consistent.
-            visitTime = exposure.visitInfo.date.toAstropy()
+        # The metadata time records must use the same names as
+        # LoadDiaCatalogsTask to keep the metrics upload consistent.
+        visitTime = exposure.visitInfo.date.toAstropy()
+        if self.config.doReloadDiaSources or self.config.doReloadAllApdbCatalogs:
             try:
                 preloadedDiaSources = self.loadRefreshedDiaSources(region, preloadedDiaObjects, visitTime)
             finally:
@@ -728,6 +737,10 @@ class DiaPipelineTask(pipeBase.PipelineTask):
                 )
                 self.log.verbose("Re-loading DiaSources: Took %.4f seconds",
                                  self.metadata["loadDiaSourcesDuration"])
+        else:
+            self.metadata["loadDiaSourcesDuration"] = -1
+
+        if self.config.doReloadAllApdbCatalogs:
             try:
                 preloadedDiaForcedSources = self.loadRefreshedDiaForcedSources(
                     region, preloadedDiaObjects, visitTime)
@@ -738,7 +751,6 @@ class DiaPipelineTask(pipeBase.PipelineTask):
                 self.log.verbose("Re-loading DiaForcedSources: Took %.4f seconds",
                                  self.metadata["loadDiaForcedSourcesDuration"])
         else:
-            self.metadata["loadDiaSourcesDuration"] = -1
             self.metadata["loadDiaForcedSourcesDuration"] = -1
 
         self.checkTableIndex(preloadedDiaSources, index=["diaObjectId", "band", "diaSourceId"])
@@ -1493,11 +1505,7 @@ class DiaPipelineTask(pipeBase.PipelineTask):
 
     @timeMethod
     def loadRefreshedDiaSources(self, region, diaObjects, visitTime):
-        """Reload the DiaSource history from the Apdb.
-
-        Used only in non-time-critical environments where it is more important
-        to load the most recent DiaSources than to save time by preloading
-        catalogs.
+        """Load the DiaSource history from the Apdb.
 
         Parameters
         ----------
