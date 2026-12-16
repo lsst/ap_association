@@ -123,6 +123,7 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
             self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_length"] = 1.5*(i+1)/self.pixelScale
             if 1.5*(i+1) > 36000/3600.0/24.0 * 30.0:
                 self.nFilteredTrailedSources += 1
+        self.nLongTrailedSources = self.nFilteredTrailedSources
         # An accepted trail that touches the edge is filtered out.
         self.diaSourceCat[trail_offset+1]["ext_trailedSources_Veres_flag_edge"] = True
         self.nFilteredTrailedSources += 1
@@ -157,6 +158,8 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         self.assertEqual(len(result.filteredDiaSourceCat), len(self.diaSourceCat))
         self.assertEqual(len(result.rejectedDiaSources), 0)
         self.assertEqual(len(self.diaSourceCat), self.nSources)
+        self.assertEqual(filterDiaSourceCatalogTask.metadata["num_filtered"], 0)
+        self.assertEqual(filterDiaSourceCatalogTask.metadata["num_long_trails"], 0)
 
     def test_run_with_filter_sky_only(self):
         """Test that when only the sky filter is turned on the first five
@@ -176,6 +179,8 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         self.assertEqual(len(result.filteredDiaSourceCat), nExpectedFilteredSources)
         self.assertEqual(len(result.rejectedDiaSources), self.nSkySources)
         self.assertEqual(len(self.diaSourceCat), self.nSources)
+        self.assertEqual(filterDiaSourceCatalogTask.metadata["num_filtered"], self.nSkySources)
+        self.assertEqual(filterDiaSourceCatalogTask.metadata["num_long_trails"], 0)
 
     def test_run_with_filter_defaultBadFlagList_only(self):
         """Test that when only the CR center filter is turned on the six sources which are flagged
@@ -302,6 +307,11 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         nExpectedFilteredSources = self.nSources - self.nFilteredTrailedSources
         self.assertEqual(len(result.filteredDiaSourceCat), nExpectedFilteredSources)
         self.assertEqual(len(self.diaSourceCat), self.nSources)
+        self.assertEqual(filterDiaSourceCatalogTask.metadata["num_filtered"],
+                         self.nFilteredTrailedSources)
+        # The trail that touches the edge is not counted as long.
+        self.assertEqual(filterDiaSourceCatalogTask.metadata["num_long_trails"],
+                         self.nLongTrailedSources)
 
     def test_run_with_all_filters(self):
         """Test that all sources are filtered out correctly. Only 16 sources
@@ -330,6 +340,10 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         # 13 rejected sources in catalog; trailed sources are not included.
         self.assertEqual(len(result.rejectedDiaSources), nExpectedRejectedSources)
         self.assertEqual(len(self.diaSourceCat), self.nSources)
+        self.assertEqual(filterDiaSourceCatalogTask.metadata["num_filtered"],
+                         self.nSources - nExpectedFilteredSources)
+        self.assertEqual(filterDiaSourceCatalogTask.metadata["num_long_trails"],
+                         self.nLongTrailedSources)
 
     def test_pixelScale_calculation(self):
         """Check the calculation of the pixel scale from the input catalog.
@@ -522,6 +536,8 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         # The bbox-flagged source should have been removed
         nExpectedFiltered = self.nSources - self.nFilteredTrailedSources - 1
         self.assertEqual(len(result.filteredDiaSourceCat), nExpectedFiltered)
+        self.assertEqual(task.metadata["num_filtered"], self.nFilteredTrailedSources + 1)
+        self.assertEqual(task.metadata["num_long_trails"], self.nLongTrailedSources + 1)
 
 
 class MemoryTester(lsst.utils.tests.MemoryTestCase):
