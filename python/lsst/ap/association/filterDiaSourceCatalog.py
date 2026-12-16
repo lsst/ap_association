@@ -141,7 +141,7 @@ class FilterDiaSourceCatalogConfig(
     doWriteTrailedSources = pexConfig.Field(
         doc="Write trailed diaSources sources to a table.",
         dtype=bool,
-        default=True,
+        default=False,
         deprecated="Trailed sources will not be written out during production."
     )
 
