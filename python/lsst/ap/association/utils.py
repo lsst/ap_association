@@ -22,12 +22,13 @@
 """Utilities for working with the APDB.
 """
 __all__ = ("getMidpointFromTimespan", "makeEmptyForcedSourceTable", "getRegion", "paddedRegion",
-           "readSchemaFromApdb", "readMpcOrbitsSchema")
+           "readSchemaFromApdb", "readMpcOrbitsSchema", "getAcceptedTrails")
 
 
 import math
 
 import felis.datamodel
+import numpy as np
 import pandas as pd
 
 from lsst.daf.butler import Timespan
@@ -179,3 +180,21 @@ def paddedRegion(region, margin):
         return region.dilatedBy(margin)
     else:
         return region.getBoundingCircle().dilatedBy(margin)
+
+
+def getAcceptedTrails(catalog):
+    """Return which sources have an accepted trail model fit.
+
+    Parameters
+    ----------
+    catalog : `lsst.afw.table.SourceCatalog` or `pandas.DataFrame`
+        Sources measured by the ``ext_trailedSources_Veres`` plugin.
+
+    Returns
+    -------
+    accepted : `numpy.ndarray` [`bool`]
+        Whether the fit was started and neither failed nor was rejected by
+        the plugin's quality cuts.
+    """
+    attempted = np.asarray(catalog["ext_trailedSources_Veres_algorithmKey"]) == 3
+    return attempted & ~np.asarray(catalog["ext_trailedSources_Veres_flag_algorithm"], dtype=bool)

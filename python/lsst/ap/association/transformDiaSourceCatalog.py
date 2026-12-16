@@ -32,6 +32,7 @@ import numpy as np
 
 from lsst.resources import ResourcePath
 from lsst.daf.base import DateTime
+import lsst.afw.table as afwTable
 import lsst.pex.config as pexConfig
 import lsst.pipe.base as pipeBase
 import lsst.pipe.base.connectionTypes as connTypes
@@ -40,6 +41,8 @@ from lsst.pipe.tasks.functors import Column
 from lsst.utils.timer import timeMethod
 
 from lsst.pipe.tasks.schemaUtils import convertDataFrameToSdmSchema, readSdmSchemaFile
+
+from .utils import getAcceptedTrails
 
 _UNKNOWN_INSTRUMENT = "UNKNOWN"
 """Name of the template instrument when it is not known, as recorded by
@@ -272,6 +275,7 @@ class TransformDiaSourceCatalogTask(TransformCatalogBaseTask):
             "Transforming/standardizing the DiaSource table for visit,detector: %i, %i",
             diffIm.visitInfo.id, diffIm.detector.getId())
 
+        diaSourceCat = useTrailCentroids(diaSourceCat, diffIm.getWcs())
         diaSourceDf = diaSourceCat.asAstropy().to_pandas()
         if self.config.doRemoveSkySources:
             diaSourceDf = diaSourceDf[~diaSourceDf["sky_source"]]
@@ -382,6 +386,44 @@ class TransformDiaSourceCatalogTask(TransformCatalogBaseTask):
                 # Hard type the bit arrays.
                 value += (df[bit['name']]*2**bit['bit']).to_numpy().astype(np.uint64)
             df[outputFlag['columnName']] = value
+
+
+def useTrailCentroids(catalog, wcs):
+    """Return the catalog with the trail centroid of accepted trail fits as
+    the source centroid, and the sky coordinates that follow from it.
+
+    Parameters
+    ----------
+    catalog : `lsst.afw.table.SourceCatalog`
+        Sources, usually measured by the ``ext_trailedSources_Veres``
+        plugin. It is not modified.
+    wcs : `lsst.afw.geom.SkyWcs`
+        WCS of the image the sources were measured on.
+
+    Returns
+    -------
+    catalog : `lsst.afw.table.SourceCatalog`
+        A copy of ``catalog`` with the centroid slot and coordinates of
+        accepted trail fits replaced, or ``catalog`` itself if it has no
+        accepted trail fits or no Veres fields.
+    """
+    if "ext_trailedSources_Veres_algorithmKey" not in catalog.schema:
+        return catalog
+    accepted = getAcceptedTrails(catalog)
+    if not accepted.any():
+        return catalog
+    catalog = catalog.copy(deep=True)
+    trail = catalog.schema["ext_trailedSources_Veres_centroid"]
+    trailKey = afwTable.Point2DKey(trail)
+    trailErrKey = afwTable.CovarianceMatrix2dKey(trail, ["x", "y"])
+    slot = catalog.getCentroidSlot()
+    # Only over-write centroid measurements for records of accepted trails.
+    records = [catalog[i] for i in np.flatnonzero(accepted)]
+    for record in records:
+        record.set(slot.getMeasKey(), record.get(trailKey))
+        record.set(slot.getErrKey(), record.get(trailErrKey).astype(np.float32))
+    afwTable.updateSourceCoords(wcs, records, include_covariance=True)
+    return catalog
 
 
 class UnpackApdbFlags:

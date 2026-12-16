@@ -1,0 +1,24 @@
+# Columns to test the trail columns of the SDM transformer.
+funcs:
+    x:
+        functor: Column
+        args: slot_Centroid_x
+    y:
+        functor: Column
+        args: slot_Centroid_y
+    ra:
+        functor: RAColumn
+    dec:
+        functor: DecColumn
+    trailLength:
+        functor: Column
+        args: ext_trailedSources_Veres_length
+    trailAlgorithm:
+        functor: Column
+        args: ext_trailedSources_Veres_algorithmKey
+    trail_flag:
+        functor: Column
+        args: ext_trailedSources_Veres_flag_algorithm
+    trailNdata:
+        functor: Column
+        args: ext_trailedSources_Veres_npixels
