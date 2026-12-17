@@ -154,6 +154,12 @@ class TestDiaPipelineTask(unittest.TestCase):
                       doRunForcedMeasurement=False, subtasksToMock=["diaCalculation", ]
                       )
 
+    def testRunWithReloadDiaSources(self):
+        """Test running with reloading only the DiaSource history.
+        """
+        self._testRun(doPackageAlerts=True, doSolarSystemAssociation=False, doReloadDiaObjects=True,
+                      doReloadDiaSources=True)
+
     def testRunWithReloadAllApdbCatalogs(self):
         """Test running with reloading the DiaSource history.
         """
@@ -189,7 +195,8 @@ class TestDiaPipelineTask(unittest.TestCase):
                       doReloadAllApdbCatalogs=True)
 
     def _testRun(self, doPackageAlerts=False, doSolarSystemAssociation=False,
-                 doReloadDiaObjects=False, doReloadAllApdbCatalogs=False, subtasksToMock=None, **kwargs):
+                 doReloadDiaObjects=False, doReloadDiaSources=False, doReloadAllApdbCatalogs=False,
+                 subtasksToMock=None, **kwargs):
         """Test the normal workflow of each ap_pipe step.
         """
         config = self._makeDefaultConfig(
@@ -197,9 +204,12 @@ class TestDiaPipelineTask(unittest.TestCase):
             doPackageAlerts=doPackageAlerts,
             doSolarSystemAssociation=doSolarSystemAssociation,
             doReloadDiaObjects=doReloadDiaObjects,
+            doReloadDiaSources=doReloadDiaSources,
             doReloadAllApdbCatalogs=doReloadAllApdbCatalogs,
             **kwargs
         )
+        # doReloadAllApdbCatalogs implies the DiaSource reload.
+        reloadsDiaSources = doReloadDiaSources or doReloadAllApdbCatalogs
         task = DiaPipelineTask(config=config)
         # Set DataFrame index testing to always return False. Mocks return
         # true for this check otherwise.
@@ -289,7 +299,7 @@ class TestDiaPipelineTask(unittest.TestCase):
                               # `run` sees None when the preloaded
                               # connections have been removed.
                               preloadedDiaObjects=None if doReloadAllApdbCatalogs else self.diaObjects,
-                              preloadedDiaSources=None if doReloadAllApdbCatalogs else self.diaSources,
+                              preloadedDiaSources=None if reloadsDiaSources else self.diaSources,
                               preloadedDiaForcedSources=(
                                   None if doReloadAllApdbCatalogs else self.diaForcedSources),
                               band="g",
@@ -317,15 +327,17 @@ class TestDiaPipelineTask(unittest.TestCase):
                 loadObjectsRun.assert_not_called()
             # These key names are shared with LoadDiaCatalogsTask so that both
             # tasks publish to the same Sasquatch topics.
-            if doReloadAllApdbCatalogs:
+            if reloadsDiaSources:
                 loadSourcesRun.assert_called_once()
-                loadForcedSourcesRun.assert_called_once()
                 self.assertGreater(meta["diaPipe.loadDiaSourcesDuration"], 0)
-                self.assertGreater(meta["diaPipe.loadDiaForcedSourcesDuration"], 0)
             else:
                 loadSourcesRun.assert_not_called()
-                loadForcedSourcesRun.assert_not_called()
                 self.assertEqual(meta["diaPipe.loadDiaSourcesDuration"], -1)
+            if doReloadAllApdbCatalogs:
+                loadForcedSourcesRun.assert_called_once()
+                self.assertGreater(meta["diaPipe.loadDiaForcedSourcesDuration"], 0)
+            else:
+                loadForcedSourcesRun.assert_not_called()
                 self.assertEqual(meta["diaPipe.loadDiaForcedSourcesDuration"], -1)
 
     def test_runRejectsIncompleteDiaSourceHistory(self):
@@ -334,7 +346,8 @@ class TestDiaPipelineTask(unittest.TestCase):
         """
         config = self._makeDefaultConfig(config_file=self.config_file.name,
                                          doPackageAlerts=True,
-                                         doReloadDiaObjects=False)
+                                         doReloadDiaObjects=False,
+                                         doReloadDiaSources=False)
         task = DiaPipelineTask(config=config)
         history = self.diaSources.drop(columns=["templateVersion", "mixedInstruments"])
         with patch.object(task, "apdb") as apdb, \
@@ -353,20 +366,65 @@ class TestDiaPipelineTask(unittest.TestCase):
                      solarSystemObjectTable=_makeMockTable())
         apdb.store.assert_not_called()
 
-    def test_reloadAllApdbCatalogsRemovesPreloadedConnections(self):
-        """Test that reloading drops the preloaded catalog connections.
+    def test_reloadRemovesPreloadedConnections(self):
+        """Test that reloading a catalog drops its preloaded connection.
         """
         preloaded = {"preloadedDiaObjects", "preloadedDiaSources", "preloadedDiaForcedSources"}
 
-        config = self._makeDefaultConfig(config_file=self.config_file.name,
-                                         doReloadAllApdbCatalogs=False)
-        connections = config.connections.ConnectionsClass(config=config)
-        self.assertTrue(preloaded <= set(connections.inputs))
+        for doReloadDiaSources, doReloadAllApdbCatalogs, expected in [
+                (False, False, preloaded),
+                (True, False, {"preloadedDiaObjects", "preloadedDiaForcedSources"}),
+                (False, True, set()),
+                (True, True, set()),
+        ]:
+            with self.subTest(doReloadDiaSources=doReloadDiaSources,
+                              doReloadAllApdbCatalogs=doReloadAllApdbCatalogs):
+                config = self._makeDefaultConfig(config_file=self.config_file.name,
+                                                 doReloadDiaSources=doReloadDiaSources,
+                                                 doReloadAllApdbCatalogs=doReloadAllApdbCatalogs)
+                connections = config.connections.ConnectionsClass(config=config)
+                self.assertEqual(preloaded & set(connections.inputs), expected)
 
-        config = self._makeDefaultConfig(config_file=self.config_file.name,
-                                         doReloadAllApdbCatalogs=True)
-        connections = config.connections.ConnectionsClass(config=config)
-        self.assertFalse(preloaded & set(connections.inputs))
+    def test_reloadDiaSourcesCompletesHistory(self):
+        """Test that DiaObjects are summarized using DiaSources that were added
+        to the APDB after the preload.
+        """
+        diaObjectIds = self.diaObjects["diaObjectId"].to_numpy()
+        nObjects = len(diaObjectIds)
+        nPreloaded = len(self.diaSources)
+        visitTime = self.exposure.visitInfo.date.toAstropy()
+        recentSources = makeDiaSources(nObjects, diaObjectIds, self.exposure, self.rng,
+                                       startId=1 + nPreloaded)
+        newSources = makeDiaSources(nObjects, diaObjectIds, self.exposure, self.rng,
+                                    startId=1 + nPreloaded + nObjects).reset_index(drop=True)
+        newSources[["ra", "dec"]] = self.diaObjects[["ra", "dec"]].to_numpy()
+        newSources["diaObjectId"] = 0
+        apdb = daxApdb.Apdb.from_uri(self.config_file.name)
+        apdb.store(visitTime - 1*u.day, self.diaObjects, self.diaSources)
+        apdb.store(visitTime - 30*u.second, self.diaObjects, recentSources)
+
+        for doReloadDiaSources, nExpected in [(False, nPreloaded//nObjects + 1),
+                                              (True, nPreloaded//nObjects + 2)]:
+            with self.subTest(doReloadDiaSources=doReloadDiaSources):
+                config = self._makeDefaultConfig(config_file=self.config_file.name,
+                                                 doPackageAlerts=False,
+                                                 doSolarSystemAssociation=False,
+                                                 doRunForcedMeasurement=False,
+                                                 doReloadDiaSources=doReloadDiaSources)
+                task = DiaPipelineTask(config=config)
+                with patch.object(task.apdb, "store"):
+                    result = task.run(newSources.copy(),
+                                      None,
+                                      self.diffim,
+                                      self.exposure,
+                                      self.template,
+                                      preloadedDiaObjects=self.diaObjects.copy(),
+                                      preloadedDiaSources=self.diaSources.copy(),
+                                      preloadedDiaForcedSources=self.diaForcedSources.copy(),
+                                      band="g",
+                                      idGenerator=IdGenerator())
+                self.assertEqual(set(result.diaObjects.index), set(diaObjectIds))
+                self.assertEqual(set(result.diaObjects["nDiaSources"]), {nExpected})
 
     def test_runQuantumOmitsRemovedPreloadedInputs(self):
         """Test that runQuantum passes only the preloaded inputs it has.
@@ -382,6 +440,7 @@ class TestDiaPipelineTask(unittest.TestCase):
 
         def runQuantumKwargs(doReloadAllApdbCatalogs):
             config = self._makeDefaultConfig(config_file=self.config_file.name,
+                                             doReloadDiaSources=False,
                                              doReloadAllApdbCatalogs=doReloadAllApdbCatalogs)
             task = DiaPipelineTask(config=config)
             # The quantum only carries the connections that survived.
@@ -987,6 +1046,7 @@ class TestDiaPipelineTask(unittest.TestCase):
             config_file=self.config_file.name,
             doPackageAlerts=False,
             doSolarSystemAssociation=False,
+            doReloadDiaSources=False,
         )
         task = DiaPipelineTask(config=config)
         task.testDataFrameIndex = lambda x: False

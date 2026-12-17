@@ -191,6 +191,12 @@ class LoadDiaCatalogsConnections(pipeBase.PipelineTaskConnections,
         dimensions=("instrument", "group", "detector"),
     )
 
+    def __init__(self, *, config=None):
+        super().__init__(config=config)
+
+        if not config.doLoadDiaSources:
+            self.outputs.remove("diaSources")
+
 
 class LoadDiaCatalogsConfig(pipeBase.PipelineTaskConfig,
                             pipelineConnections=LoadDiaCatalogsConnections):
@@ -219,6 +225,13 @@ class LoadDiaCatalogsConfig(pipeBase.PipelineTaskConfig,
         default=20,
         min=0,
     )
+    doLoadDiaSources = pexConfig.Field(
+        dtype=bool,
+        default=False,
+        doc="Load DiaSource history from the APDB? Must be set if, and only "
+            "if, `DiaPipelineConfig.doReloadDiaSources` is unset, so that the "
+            "history is read once per image.",
+    )
     doLoadForcedSources = pexConfig.Field(
         dtype=bool,
         default=True,
@@ -231,8 +244,8 @@ class LoadDiaCatalogsConfig(pipeBase.PipelineTaskConfig,
 
 
 class LoadDiaCatalogsTask(pipeBase.PipelineTask):
-    """Retrieve DiaObjects and associated DiaSources from the Apdb given an
-    input exposure.
+    """Retrieve DiaObjects and their history from the Apdb given an input
+    exposure.
     """
     ConfigClass = LoadDiaCatalogsConfig
     _DefaultName = "loadDiaCatalogs"
@@ -243,7 +256,7 @@ class LoadDiaCatalogsTask(pipeBase.PipelineTask):
 
     @timeMethod
     def run(self, regionTime):
-        """Preload all DiaObjects and DiaSources from the Apdb given the
+        """Preload all DiaObjects and their history from the Apdb given the
         current exposure.
 
         Parameters
@@ -262,7 +275,7 @@ class LoadDiaCatalogsTask(pipeBase.PipelineTask):
             - ``diaSources`` : Complete set of DiaSources covering the input
               exposure padded by ``angleMargin``. DataFrame is indexed by
               ``diaObjectId``, ``band``, ``diaSourceId`` columns.
-              (`pandas.DataFrame`)
+              (`pandas.DataFrame`, or `None` if ``doLoadDiaSources`` is unset)
             - ``diaForcedSources`` : Complete set of forced photometered
               fluxes on the past 12 months of difference images at DiaObject
               locations, indexed by ``diaObjectId`` and
@@ -286,17 +299,21 @@ class LoadDiaCatalogsTask(pipeBase.PipelineTask):
                     self.metadata, "loadDiaObjects", clock="Utc")
                 self.log.verbose("DiaObjects: Took %.4f seconds", self.metadata["loadDiaObjectsDuration"])
 
-            # Load diaSources and forced sources up to the time of the exposure
+            # Load the requested history up to the time of the exposure.
             # The timespan may include significant padding, so use the midpoint to
             #  avoid missing valid recent diaSources.
             visitTime = getMidpointFromTimespan(regionTime.timespan)
 
-            try:
-                diaSources = self.loadDiaSources(diaObjects, region, visitTime, schema)
-            finally:
-                self.metadata["loadDiaSourcesDuration"] = duration_from_timeMethod(
-                    self.metadata, "loadDiaSources", clock="Utc")
-                self.log.verbose("DiaSources: Took %.4f seconds", self.metadata["loadDiaSourcesDuration"])
+            if self.config.doLoadDiaSources:
+                try:
+                    diaSources = self.loadDiaSources(diaObjects, region, visitTime, schema)
+                finally:
+                    self.metadata["loadDiaSourcesDuration"] = duration_from_timeMethod(
+                        self.metadata, "loadDiaSources", clock="Utc")
+                    self.log.verbose("DiaSources: Took %.4f seconds", self.metadata["loadDiaSourcesDuration"])
+            else:
+                diaSources = None
+                self.metadata["loadDiaSourcesDuration"] = -1
 
             if self.config.doLoadForcedSources:
                 try:
@@ -313,7 +330,7 @@ class LoadDiaCatalogsTask(pipeBase.PipelineTask):
             # Loki can add up the three individual times, but a combined log puts less load on the server.
             self.log.verbose("All catalogs: Took %.4f seconds",
                              self.metadata.get("loadDiaObjectsDuration", 0)
-                             + self.metadata.get("loadDiaSourcesDuration", 0)
+                             + max(0, self.metadata.get("loadDiaSourcesDuration", 0))
                              + max(0, self.metadata.get("loadDiaForcedSourcesDuration", 0))
                              )
 

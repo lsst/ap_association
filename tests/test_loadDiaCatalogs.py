@@ -26,6 +26,7 @@ import numpy as np
 import pandas as pd
 import tempfile
 import unittest
+from unittest.mock import patch
 import yaml
 
 from lsst.ap.association import LoadDiaCatalogsTask
@@ -87,7 +88,7 @@ class TestLoadDiaCatalogs(unittest.TestCase):
     def testRun(self):
         """Test the full run method for the loader.
         """
-        diaConfig = self._makeConfig()
+        diaConfig = self._makeConfig(doLoadDiaSources=True)
         diaLoader = LoadDiaCatalogsTask(config=diaConfig)
         result = diaLoader.run(self.regionTime)
 
@@ -95,6 +96,33 @@ class TestLoadDiaCatalogs(unittest.TestCase):
         self.assertEqual(len(result.diaSources), len(self.diaSources))
         self.assertEqual(len(result.diaForcedSources),
                          len(self.diaForcedSources))
+        self.assertGreater(diaLoader.metadata["loadDiaSourcesDuration"], 0)
+
+    def testRunWithoutDiaSources(self):
+        """Test that DiaSources are not read from the APDB by default.
+        """
+        diaLoader = LoadDiaCatalogsTask(config=self._makeConfig())
+        with patch.object(diaLoader.apdb, "getDiaSources") as getDiaSources:
+            result = diaLoader.run(self.regionTime)
+
+        getDiaSources.assert_not_called()
+        self.assertEqual(len(result.diaObjects), len(self.diaObjects))
+        self.assertIsNone(result.diaSources)
+        self.assertEqual(len(result.diaForcedSources),
+                         len(self.diaForcedSources))
+        self.assertEqual(diaLoader.metadata["loadDiaSourcesDuration"], -1)
+
+    def testConnections(self):
+        """Test that the DiaSource output exists only if it is loaded.
+        """
+        for doLoadDiaSources in (False, True):
+            with self.subTest(doLoadDiaSources=doLoadDiaSources):
+                config = self._makeConfig(doLoadDiaSources=doLoadDiaSources)
+                connections = config.connections.ConnectionsClass(config=config)
+                expected = {"diaObjects", "diaForcedSources"}
+                if doLoadDiaSources:
+                    expected.add("diaSources")
+                self.assertEqual(set(connections.outputs), expected)
 
     def testLoadDiaObjects(self):
         """Test that the correct number of diaObjects are loaded.
