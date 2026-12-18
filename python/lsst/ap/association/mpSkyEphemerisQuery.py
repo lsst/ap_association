@@ -262,7 +262,7 @@ class MPSkyEphemerisQueryTask(PipelineTask):
                     units_map = ELEMENTS_MPC_ORBITS_UNITS
                 else:
                     colnames = ELEMENTS_LIST
-                    units_map = {NAMING_MAP[k]: v for k, v in ELEMENTS_UNITS.items()}
+                    units_map = {k: ELEMENTS_UNITS[NAMING_MAP[k]] for k in ELEMENTS_LIST}
 
                 # Columns that are timestamps/datetimes — store as masked strings
                 DATETIME_COLS = {'created_at', 'fitting_datetime', 'updated_at'}
