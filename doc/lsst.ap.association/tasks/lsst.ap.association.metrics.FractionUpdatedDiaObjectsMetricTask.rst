@@ -31,7 +31,7 @@ Butler datasets
 Input datasets
 --------------
 
-:lsst-config-field:`~lsst.verify.tasks.metadataMetricTask.MetadataMetricConfig.metadata`
+``metadata``
     The metadata of the top-level pipeline task (e.g., ``CharacterizeImageTask``, ``DiaPipeTask``) being instrumented.
 
 .. _lsst.ap.association.metrics.FractionUpdatedDiaObjectsMetricTask-subtasks:

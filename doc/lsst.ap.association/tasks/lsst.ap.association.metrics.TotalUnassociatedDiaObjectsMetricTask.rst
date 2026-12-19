@@ -29,9 +29,8 @@ Butler datasets
 Input datasets
 --------------
 
-:lsst-config-field:`~lsst.verify.tasks.apdbMetricTask.ApdbMetricConfig.dbInfo`
-    The Butler dataset from which the database connection can be initialized.
-    The type must match the input required by the :lsst-config-field:`~lsst.verify.tasks.apdbMetricTask.ApdbMetricConfig.dbLoader` subtask (default: the top-level science task's config).
+``dbInfo``
+    The dataset(s) indicating that AP processing has finished for a given data ID (default: ``apdb_marker``).
 
 .. _lsst.ap.association.metrics.TotalUnassociatedDiaObjectsMetricTask-subtasks:
 
