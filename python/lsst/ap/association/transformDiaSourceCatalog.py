@@ -404,8 +404,9 @@ def useTrailCentroids(catalog, wcs):
     -------
     catalog : `lsst.afw.table.SourceCatalog`
         A copy of ``catalog`` with the centroid slot and coordinates of
-        accepted trail fits replaced, or ``catalog`` itself if it has no
-        accepted trail fits or no Veres fields.
+        accepted trail fits replaced and their centroid flag cleared, or
+        ``catalog`` itself if it has no accepted trail fits or no Veres
+        fields.
     """
     if "ext_trailedSources_Veres_algorithmKey" not in catalog.schema:
         return catalog
@@ -422,6 +423,8 @@ def useTrailCentroids(catalog, wcs):
     for record in records:
         record.set(slot.getMeasKey(), record.get(trailKey))
         record.set(slot.getErrKey(), record.get(trailErrKey).astype(np.float32))
+        # The flag describes the centroid that was replaced.
+        record.set(slot.getFlagKey(), False)
     afwTable.updateSourceCoords(wcs, records, include_covariance=True)
     return catalog
 

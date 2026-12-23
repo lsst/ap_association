@@ -303,12 +303,17 @@ class TestTrailCentroids(unittest.TestCase):
         """Test that only accepted fits change the centroid and coordinates.
         """
         exposure, catalog = self._makeCatalog()
+        flagKey = catalog.getCentroidSlot().getFlagKey()
+        for record in catalog:
+            record.set(flagKey, True)
         before = catalog.copy(deep=True)
         wcs = exposure.getWcs()
         result = useTrailCentroids(catalog, wcs)
 
         # The input is not modified.
         np.testing.assert_array_equal(catalog["slot_Centroid_x"], before["slot_Centroid_x"])
+        self.assertTrue(all(record.getCentroidFlag() for record in catalog))
+        self.assertEqual([record.getCentroidFlag() for record in result], [True]*5 + [False])
         for i in range(5):
             self.assertEqual(result[i].getCentroid(), before[i].getCentroid())
             self.assertEqual(result[i].getCoord(), before[i].getCoord())
