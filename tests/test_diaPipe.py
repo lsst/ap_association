@@ -596,7 +596,7 @@ class TestDiaPipelineTask(unittest.TestCase):
                 task.associateDiaSources(
                     diaSources,
                     None,
-                    None,
+                    self.exposure,
                     self.diaObjects,
                 )
         # Test cases at, above, and below the threshold as well as at 0.
@@ -618,7 +618,8 @@ class TestDiaPipelineTask(unittest.TestCase):
             for idx in range(nSources)])
 
         result = task.createNewDiaObjects(convertDataFrameToSdmSchema(task.schema, diaSources, "DiaSource",
-                                                                      skipIndex=True))
+                                                                      skipIndex=True),
+                                          pixelScale=0.2)
         self.assertEqual(nSources, len(result.newDiaObjects))
         self.assertTrue(np.all(np.equal(
             result.diaSources["diaObjectId"].to_numpy(),
@@ -744,6 +745,7 @@ class TestDiaPipelineTask(unittest.TestCase):
 
             filterResults = task.filterSources(
                 diaSources.copy(deep=True),
+                pixelScale=0.2,
                 snrThreshold=snrThreshold,
                 lowReliabilitySnrThreshold=lowReliabilitySnrThreshold,
                 reliabilityThreshold=reliabilityThreshold,
@@ -788,6 +790,40 @@ class TestDiaPipelineTask(unittest.TestCase):
                           snrThreshold=2, lowReliabilitySnrThreshold=8,
                           reliabilityThreshold=0.1, lowSnrReliabilityThreshold=0.5,
                           badFlags=[badFlagName])
+
+    def test_createDiaObjectsTrails(self):
+        """Test that accepted trails make new diaObjects at any reliability.
+        """
+        nSources = 7
+        config = self._makeDefaultConfig(config_file=self.config_file.name, doPackageAlerts=False,
+                                         filterUnAssociatedSources=True,
+                                         newObjectReliabilityThreshold=0.1,
+                                         newObjectLowReliabilitySnrThreshold=20,
+                                         newObjectLowSnrReliabilityThreshold=0.5)
+        task = DiaPipelineTask(config=config)
+        diaSources = makeDiaSources(nSources, np.zeros(nSources), self.exposure, self.rng,
+                                    flagList=list(config.newObjectBadFlags))
+        diaSources["apFlux"] = 100.
+        diaSources["apFluxErr"] = 10.
+        # Sources with low reliability: no trail, too short, a rejected fit, a
+        # glint, and two trails. The last source is a short reliable trail.
+        diaSources["reliability"] = [0.01]*6 + [0.9]
+        pixelScale = 0.25
+        diaSources["trailLength"] = np.array([np.nan, 9.5, 25., 25., 10., 50., 2.5])*pixelScale
+        diaSources["trail_flag"] = np.arange(nSources) == 2
+        diaSources["glint_trail"] = np.arange(nSources) == 3
+        ids = diaSources["diaSourceId"].to_numpy()
+        diaSources = convertDataFrameToSdmSchema(task.schema, diaSources, "DiaSource", skipIndex=True)
+
+        result = task.createNewDiaObjects(diaSources.copy(deep=True), pixelScale)
+        np.testing.assert_array_equal(result.newDiaObjects["diaObjectId"], ids[4:])
+        np.testing.assert_array_equal(result.diaSources["diaObjectId"], ids[4:])
+        np.testing.assert_array_equal(result.marginalDiaSources["diaSourceId"], ids[:4])
+
+        config.newObjectMinExemptTrailLength = None
+        task = DiaPipelineTask(config=config)
+        result = task.createNewDiaObjects(diaSources.copy(deep=True), pixelScale)
+        np.testing.assert_array_equal(result.newDiaObjects["diaObjectId"], ids[6:])
 
     def testRunWithForcedMeasurement(self):
         """Test running association with forced photometry."""

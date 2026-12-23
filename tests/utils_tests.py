@@ -136,6 +136,8 @@ def makeDiaSources(nSources, diaObjectIds, exposure, rng, randomizeObjects=False
                      "psfNdata": 0,
                      "bboxSize": 23,
                      "trailNdata": 0,
+                     "trailLength": np.nan,
+                     "trail_flag": False,
                      "dipoleNdata": 0,
                      "templateInstrument": "TESTCam",
                      "templateVersion": 0,

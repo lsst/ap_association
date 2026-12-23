@@ -33,7 +33,7 @@ import lsst.pipe.base as pipeBase
 import lsst.pipe.base.connectionTypes as connTypes
 from lsst.utils.timer import timeMethod
 
-from .utils import getAcceptedTrails
+from .utils import getAcceptedTrails, getFilterExemptTrails
 
 
 class FilterDiaSourceCatalogConnections(
@@ -210,6 +210,12 @@ class FilterDiaSourceCatalogTask(pipeBase.PipelineTask):
 
         for flag in self.config.badFlagList:
             flag_mask = diaSourceCat[flag]
+            if flag == "slot_Centroid_flag":
+                # The trail centroid replaces the flagged one when the catalog
+                # is standardized.
+                accepted = getAcceptedTrails(diaSourceCat)
+                self.log.info("Ignoring %s for %d trailed sources.", flag, np.sum(flag_mask & accepted))
+                flag_mask = flag_mask & ~accepted
             self.log.info(f"Filtered {np.sum(flag_mask & ~rejected_mask)} sources with flag {flag}.")
             rejected_mask |= flag_mask
 
@@ -392,6 +398,15 @@ class FilterDiaSourceReliabilityConfig(
         dtype=float,
         default=0.0,
     )
+    minExemptTrailLength = pexConfig.Field(
+        dtype=float,
+        doc="Keep sources with any reliability score if they have an accepted "
+            "trail fit at least this long (pixels) and are not in a glint "
+            "trail. The reliability model gives low scores to long trails. Set "
+            "to None to filter them by score.",
+        default=10.0,
+        optional=True,
+    )
 
 
 class FilterDiaSourceReliabilityTask(pipeBase.PipelineTask):
@@ -442,6 +457,9 @@ class FilterDiaSourceReliabilityTask(pipeBase.PipelineTask):
 
         # Filter the DiaSource catalog by reliability score
         low_reliability = diaSourceCat["reliability"] < self.config.minReliability
+        exempt = getFilterExemptTrails(diaSourceCat, self.config.minExemptTrailLength)
+        self.log.info("Keeping %d trailed sources with low reliability.", np.sum(low_reliability & exempt))
+        low_reliability &= ~exempt
         rejectedDiaSources = diaSourceCat[low_reliability].copy(deep=True)
         filteredDiaSources = diaSourceCat[~low_reliability].copy(deep=True)
 

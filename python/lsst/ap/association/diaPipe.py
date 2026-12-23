@@ -516,6 +516,17 @@ class DiaPipelineConfig(pipeBase.PipelineTaskConfig,
         "before creating new diaObjects."
         "Set to zero to disable.",
     )
+    newObjectMinExemptTrailLength = pexConfig.Field(
+        dtype=float,
+        default=10.0,
+        optional=True,
+        doc="If `filterUnAssociatedSources` is set, ignore the reliability "
+        "score of diaSources with an accepted trail fit at least this long "
+        "(pixels) when creating new diaObjects. The reliability model "
+        "gives low scores to long trails, and a diaSource needs a diaObject "
+        "or ssObject to be sent as an alert. "
+        "Set to None to filter them by score.",
+    )
     newObjectFluxField = pexConfig.Field(
         dtype=str,
         default="apFlux",
@@ -567,6 +578,8 @@ class DiaPipelineTask(pipeBase.PipelineTask):
                        self.config.newObjectFluxField + "Err",
                        "reliability"]
             columns += self.config.newObjectBadFlags
+            if self.config.newObjectMinExemptTrailLength is not None:
+                columns += ["trailLength", "trail_flag"]
 
             missing = checkSdmSchemaColumns(self.schema, columns, "DiaSource")
             if missing:
@@ -1037,7 +1050,7 @@ class DiaPipelineTask(pipeBase.PipelineTask):
         # Since diaObject index is unique, direct index filtering is safe and efficient
         return diaObjects.loc[diaObjects.index.intersection(keep_ids)]
 
-    def createNewDiaObjects(self, unassociatedDiaSources):
+    def createNewDiaObjects(self, unassociatedDiaSources, pixelScale):
         """Loop through the set of DiaSources and create new DiaObjects
         for unassociated DiaSources.
 
@@ -1045,6 +1058,8 @@ class DiaPipelineTask(pipeBase.PipelineTask):
         ----------
         unassociatedDiaSources : `pandas.DataFrame`
             Set of DiaSources to create new DiaObjects from.
+        pixelScale : `float`
+            Pixel scale of the difference image (arcseconds/pixel).
 
         Returns
         -------
@@ -1066,7 +1081,7 @@ class DiaPipelineTask(pipeBase.PipelineTask):
             newDiaObjects = make_empty_catalog(self.schema, tableName="DiaObject")
         else:
             if self.config.filterUnAssociatedSources:
-                results = self.filterSources(unassociatedDiaSources)
+                results = self.filterSources(unassociatedDiaSources, pixelScale)
                 unassociatedDiaSources = results.goodSources
                 marginalDiaSources = results.badSources
             unassociatedDiaSources["diaObjectId"] = unassociatedDiaSources["diaSourceId"]
@@ -1078,14 +1093,19 @@ class DiaPipelineTask(pipeBase.PipelineTask):
                                nNewDiaObjects=len(newDiaObjects),
                                marginalDiaSources=marginalDiaSources)
 
-    def filterSources(self, sources, snrThreshold=None, lowReliabilitySnrThreshold=None,
+    def filterSources(self, sources, pixelScale, snrThreshold=None, lowReliabilitySnrThreshold=None,
                       reliabilityThreshold=None, lowSnrReliabilityThreshold=None, badFlags=None):
         """Select good sources out of a catalog.
+
+        The reliability thresholds do not apply to trailed sources at least
+        ``config.newObjectMinExemptTrailLength`` pixels long.
 
         Parameters
         ----------
         sources : `pandas.DataFrame`
             Set of DiaSources to check.
+        pixelScale : `float`
+            Pixel scale of the difference image (arcseconds/pixel).
         snrThreshold : `float`, optional
             The minimum signal to noise diaSource to make a new diaObject.
             Included for unit tests. Uses the task config value if not set.
@@ -1130,6 +1150,12 @@ class DiaPipelineTask(pipeBase.PipelineTask):
         fluxErrField = fluxField + "Err"
         signalToNoise = np.abs(np.array(sources[fluxField]/sources[fluxErrField]))
         reliability = np.array(sources['reliability'])
+        exempt = np.zeros(len(sources), dtype=bool)
+        if self.config.newObjectMinExemptTrailLength is not None:
+            trailLength = sources["trailLength"].to_numpy(dtype=float, na_value=np.nan)
+            # trailLength is in arcseconds.
+            exempt = ((trailLength/pixelScale >= self.config.newObjectMinExemptTrailLength)
+                      & ~sources["trail_flag"].astype("boolean").fillna(True).to_numpy(dtype=bool))
         nFlagged = np.count_nonzero(flagged)
         if nFlagged > 0:
             self.log.info("Not creating new diaObjects for %i unassociated diaSources due to flags", nFlagged)
@@ -1141,7 +1167,7 @@ class DiaPipelineTask(pipeBase.PipelineTask):
                           np.sum(snr_flag), fluxField, snrThreshold)
             flagged |= snr_flag
         if reliabilityThreshold > 0:
-            reliability_flag = reliability < reliabilityThreshold
+            reliability_flag = (reliability < reliabilityThreshold) & ~exempt
             self.log.info("Not creating new diaObjects for %i unassociated diaSources due to "
                           "reliability<%f",
                           np.sum(reliability_flag), reliabilityThreshold)
@@ -1149,7 +1175,8 @@ class DiaPipelineTask(pipeBase.PipelineTask):
         if min(lowReliabilitySnrThreshold, lowSnrReliabilityThreshold) > 0:
             # Only run the combined test if both thresholds are greater than zero
             lowSnrReliability_flag = ((signalToNoise < lowReliabilitySnrThreshold)
-                                      & (reliability < lowSnrReliabilityThreshold))
+                                      & (reliability < lowSnrReliabilityThreshold)
+                                      & ~exempt)
             self.log.info("Not creating new diaObjects for %i unassociated diaSources due to %sFlux"
                           " signal to noise < %f combined with reliability< %f",
                           np.sum(lowSnrReliability_flag),
@@ -1245,7 +1272,8 @@ class DiaPipelineTask(pipeBase.PipelineTask):
             unassociatedSsObjects = None
         # Associate new DiaSources with existing DiaObjects.
         assocResults = self.associator.run(unAssocSSDiaSources, diaObjects, schema=self.schema)
-        createResults = self.createNewDiaObjects(assocResults.unAssocDiaSources)
+        pixelScale = diffIm.wcs.getPixelScale(diffIm.getBBox().getCenter()).asArcseconds()
+        createResults = self.createNewDiaObjects(assocResults.unAssocDiaSources, pixelScale)
 
         if not assocResults.matchedDiaSources.empty:
             associatedCatalogs.append(assocResults.matchedDiaSources)

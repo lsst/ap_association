@@ -22,7 +22,8 @@
 """Utilities for working with the APDB.
 """
 __all__ = ("getMidpointFromTimespan", "makeEmptyForcedSourceTable", "getRegion", "paddedRegion",
-           "readSchemaFromApdb", "readMpcOrbitsSchema", "getAcceptedTrails")
+           "readSchemaFromApdb", "readMpcOrbitsSchema", "getAcceptedTrails",
+           "getFilterExemptTrails")
 
 
 import math
@@ -198,3 +199,28 @@ def getAcceptedTrails(catalog):
     """
     attempted = np.asarray(catalog["ext_trailedSources_Veres_algorithmKey"]) == 3
     return attempted & ~np.asarray(catalog["ext_trailedSources_Veres_flag_algorithm"], dtype=bool)
+
+
+def getFilterExemptTrails(catalog, minLength):
+    """Return which sources are trails that cuts designed for point sources
+    should not remove.
+
+    Parameters
+    ----------
+    catalog : `lsst.afw.table.SourceCatalog`
+        Sources measured by the ``ext_trailedSources_Veres`` plugin, with the
+        ``glint_trail`` flag set.
+    minLength : `float` or `None`
+        Shortest trail to exempt (pixels), or `None` to exempt no sources.
+
+    Returns
+    -------
+    exempt : `numpy.ndarray` [`bool`]
+        Whether the source has an accepted trail fit at least ``minLength``
+        long and is not part of a glint trail.
+    """
+    if minLength is None:
+        return np.zeros(len(catalog), dtype=bool)
+    length = np.asarray(catalog["ext_trailedSources_Veres_length"])
+    glint = np.asarray(catalog["glint_trail"], dtype=bool)
+    return getAcceptedTrails(catalog) & (length >= minLength) & ~glint

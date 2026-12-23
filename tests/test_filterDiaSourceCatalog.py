@@ -82,6 +82,7 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
                         doc="Length of the source trail")
         schema.addField('ext_trailedSources_Veres_algorithmKey', type="I",
                         doc="Final trail algorithm, 3 for the trail fit")
+        schema.addField("glint_trail", type="Flag", doc="Source is part of a glint trail.")
         schema.addField("reliability", type="F",
                         doc="Reliability of the source")
         schema.addField("reliabilityVersion", type=str, size=7,
@@ -118,6 +119,7 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         # be filtered out.
         self.nFilteredTrailedSources = 0
         trail_offset = negativeSources_offset + self.nNegativeSources
+        self.trailOffset = trail_offset
         for i, srcIdx in enumerate(range(trail_offset, trail_offset+self.nTrailedSources)):
             self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_algorithmKey"] = 3
             self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_length"] = 1.5*(i+1)/self.pixelScale
@@ -375,11 +377,9 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
 
         # Set slot_Centroid_flag on a few sources that aren't already flagged
         nCentroidFlagged = 3
-        # Pick sources at the end that have no other badFlagList flags
-        trail_offset = (self.nSkySources + self.nCrCenterSources
-                        + self.nFakeFlagSources + self.nNegativeSources)
+        # Pick sources without other badFlagList flags or a trail fit.
         for i in range(nCentroidFlagged):
-            self.diaSourceCat[trail_offset + i]["slot_Centroid_flag"] = True
+            self.diaSourceCat[self.trailOffset - 1 - i]["slot_Centroid_flag"] = True
 
         filterDiaSourceCatalogTask = FilterDiaSourceCatalogTask(config=self.config)
         result = filterDiaSourceCatalogTask.run(self.diaSourceCat, self.visitInfo)
@@ -388,6 +388,70 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         # Our added centroid flags are on previously unflagged sources.
         nExpectedFiltered = self.nSources - self.nCrCenterSources - nCentroidFlagged
         self.assertEqual(len(result.filteredDiaSourceCat), nExpectedFiltered)
+
+    def _setExemptTrails(self):
+        """Mark one trail as a glint and return the ids of the trails that are
+        exempt from the reliability cut.
+
+        The first trail is shorter than the default minimum length, and the
+        fit of the third is rejected.
+        """
+        self.diaSourceCat[self.trailOffset + 3]["glint_trail"] = True
+        notExempt = {0, 2, 3}
+        return {self.diaSourceCat[self.trailOffset + i].getId()
+                for i in range(self.nTrailedSources) if i not in notExempt}
+
+    def test_centroid_flag_trails(self):
+        """Test that all accepted trails are kept if their only bad flag is
+        slot_Centroid_flag, including those that are not exempt from the
+        reliability cut.
+        """
+        self._setExemptTrails()
+        # The fit of the third trail is rejected.
+        accepted = {self.diaSourceCat[self.trailOffset + i].getId()
+                    for i in range(self.nTrailedSources) if i != 2}
+        self.config.doRemoveNegativeDirectImageSources = False
+        self.config.doTrailedSourceFilter = False
+        self.diaSourceCat["slot_Centroid_flag"] = True
+        result = FilterDiaSourceCatalogTask(config=self.config).run(self.diaSourceCat, self.visitInfo)
+        self.assertEqual(set(result.filteredDiaSourceCat["id"]), accepted)
+
+        # The other bad flags apply to trails.
+        crTrail = self.diaSourceCat[self.trailOffset + 4]
+        crTrail["base_PixelFlags_flag_crCenter"] = True
+        result = FilterDiaSourceCatalogTask(config=self.config).run(self.diaSourceCat, self.visitInfo)
+        self.assertEqual(set(result.filteredDiaSourceCat["id"]), accepted - {crTrail.getId()})
+        crTrail["base_PixelFlags_flag_crCenter"] = False
+
+        # Trails that are too long or touch the edge are removed.
+        self.config.doTrailedSourceFilter = True
+        result = FilterDiaSourceCatalogTask(config=self.config).run(self.diaSourceCat, self.visitInfo)
+        removed = {self.diaSourceCat[self.trailOffset + i].getId() for i in (1, 8, 9)}
+        self.assertEqual(set(result.filteredDiaSourceCat["id"]), accepted - removed)
+
+    def test_reliability_trails(self):
+        """Test that accepted trails are kept at any reliability, with their
+        score unchanged.
+        """
+        exempt = self._setExemptTrails()
+        schema = afwTable.SourceTable.makeMinimalSchema()
+        schema.addField("score", type="F", doc="Reliability of the source")
+        schema.addField("version", type=str, size=7, doc="Version of the reliability model.")
+        reliabilityCat = afwTable.SourceCatalog(schema)
+        reliabilityCat.resize(self.nSources)
+        reliabilityCat["id"] = self.diaSourceCat["id"]
+        reliabilityCat["score"] = 0.01
+
+        config = FilterDiaSourceReliabilityConfig()
+        config.minReliability = 0.5
+        result = FilterDiaSourceReliabilityTask(config=config).run(self.diaSourceCat, reliabilityCat)
+        self.assertEqual(set(result.filteredDiaSources["id"]), exempt)
+        self.assertEqual(len(result.rejectedDiaSources), self.nSources - len(exempt))
+        np.testing.assert_array_equal(result.filteredDiaSources["reliability"], np.float32(0.01))
+
+        config.minExemptTrailLength = None
+        result = FilterDiaSourceReliabilityTask(config=config).run(self.diaSourceCat, reliabilityCat)
+        self.assertEqual(len(result.filteredDiaSources), 0)
 
     def test_check_dia_source_trail_rejected(self):
         """Test that a long trail fit that was rejected or not attempted
