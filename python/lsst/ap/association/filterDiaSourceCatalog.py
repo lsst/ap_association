@@ -407,6 +407,14 @@ class FilterDiaSourceReliabilityConfig(
         default=10.0,
         optional=True,
     )
+    maxExemptTemplateRatio = pexConfig.Field(
+        dtype=float,
+        doc="Apply `minExemptTrailLength` only to sources where the PSF flux of "
+            "the template is at most this fraction of the PSF flux of the "
+            "difference image. Long sources on brighter template flux are "
+            "mostly residuals of bad subtractions.",
+        default=0.25,
+    )
 
 
 class FilterDiaSourceReliabilityTask(pipeBase.PipelineTask):
@@ -457,7 +465,8 @@ class FilterDiaSourceReliabilityTask(pipeBase.PipelineTask):
 
         # Filter the DiaSource catalog by reliability score
         low_reliability = diaSourceCat["reliability"] < self.config.minReliability
-        exempt = getFilterExemptTrails(diaSourceCat, self.config.minExemptTrailLength)
+        exempt = getFilterExemptTrails(diaSourceCat, self.config.minExemptTrailLength,
+                                       self.config.maxExemptTemplateRatio)
         self.log.info("Keeping %d trailed sources with low reliability.", np.sum(low_reliability & exempt))
         low_reliability &= ~exempt
         rejectedDiaSources = diaSourceCat[low_reliability].copy(deep=True)

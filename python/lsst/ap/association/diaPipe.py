@@ -527,6 +527,14 @@ class DiaPipelineConfig(pipeBase.PipelineTaskConfig,
         "or ssObject to be sent as an alert. "
         "Set to None to filter them by score.",
     )
+    newObjectMaxExemptTemplateRatio = pexConfig.Field(
+        dtype=float,
+        default=0.25,
+        doc="Apply `newObjectMinExemptTrailLength` only to diaSources with a "
+        "templateFlux that is at most this fraction of their psfFlux. Long "
+        "diaSources on brighter template flux are mostly residuals of bad "
+        "subtractions.",
+    )
     newObjectFluxField = pexConfig.Field(
         dtype=str,
         default="apFlux",
@@ -579,7 +587,7 @@ class DiaPipelineTask(pipeBase.PipelineTask):
                        "reliability"]
             columns += self.config.newObjectBadFlags
             if self.config.newObjectMinExemptTrailLength is not None:
-                columns += ["trailLength", "trail_flag"]
+                columns += ["trailLength", "trail_flag", "templateFlux", "psfFlux"]
 
             missing = checkSdmSchemaColumns(self.schema, columns, "DiaSource")
             if missing:
@@ -1098,7 +1106,8 @@ class DiaPipelineTask(pipeBase.PipelineTask):
         """Select good sources out of a catalog.
 
         The reliability thresholds do not apply to trailed sources at least
-        ``config.newObjectMinExemptTrailLength`` pixels long.
+        ``config.newObjectMinExemptTrailLength`` pixels long, unless they are on
+        bright template flux.
 
         Parameters
         ----------
@@ -1152,9 +1161,11 @@ class DiaPipelineTask(pipeBase.PipelineTask):
         reliability = np.array(sources['reliability'])
         exempt = np.zeros(len(sources), dtype=bool)
         if self.config.newObjectMinExemptTrailLength is not None:
-            trailLength = sources["trailLength"].to_numpy(dtype=float, na_value=np.nan)
+            trailLength, templateFlux, psfFlux = (sources[name].to_numpy(dtype=float, na_value=np.nan)
+                                                  for name in ("trailLength", "templateFlux", "psfFlux"))
             # trailLength is in arcseconds.
             exempt = ((trailLength/pixelScale >= self.config.newObjectMinExemptTrailLength)
+                      & (templateFlux <= self.config.newObjectMaxExemptTemplateRatio*psfFlux)
                       & ~sources["trail_flag"].astype("boolean").fillna(True).to_numpy(dtype=bool))
         nFlagged = np.count_nonzero(flagged)
         if nFlagged > 0:

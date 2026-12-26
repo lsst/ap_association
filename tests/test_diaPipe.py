@@ -812,6 +812,8 @@ class TestDiaPipelineTask(unittest.TestCase):
         diaSources["trailLength"] = np.array([np.nan, 9.5, 25., 25., 10., 50., 2.5])*pixelScale
         diaSources["trail_flag"] = np.arange(nSources) == 2
         diaSources["glint_trail"] = np.arange(nSources) == 3
+        diaSources["psfFlux"] = 100.
+        diaSources["templateFlux"] = [0., 0., 0., 0., 20., 0., 1000.]
         ids = diaSources["diaSourceId"].to_numpy()
         diaSources = convertDataFrameToSdmSchema(task.schema, diaSources, "DiaSource", skipIndex=True)
 
@@ -819,6 +821,14 @@ class TestDiaPipelineTask(unittest.TestCase):
         np.testing.assert_array_equal(result.newDiaObjects["diaObjectId"], ids[4:])
         np.testing.assert_array_equal(result.diaSources["diaObjectId"], ids[4:])
         np.testing.assert_array_equal(result.marginalDiaSources["diaSourceId"], ids[:4])
+
+        # A long source on bright template flux is not exempt, nor is one with
+        # no template measurement.
+        for templateFlux in (30., np.nan):
+            bright = diaSources.copy(deep=True)
+            bright.loc[bright["diaSourceId"] == ids[5], "templateFlux"] = templateFlux
+            result = task.createNewDiaObjects(bright, pixelScale)
+            np.testing.assert_array_equal(result.newDiaObjects["diaObjectId"], ids[[4, 6]])
 
         config.newObjectMinExemptTrailLength = None
         task = DiaPipelineTask(config=config)

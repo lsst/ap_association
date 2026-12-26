@@ -201,26 +201,35 @@ def getAcceptedTrails(catalog):
     return attempted & ~np.asarray(catalog["ext_trailedSources_Veres_flag_algorithm"], dtype=bool)
 
 
-def getFilterExemptTrails(catalog, minLength):
+def getFilterExemptTrails(catalog, minLength, maxTemplateRatio):
     """Return which sources are trails that cuts designed for point sources
     should not remove.
+
+    A long residual of a badly subtracted galaxy or star can have an accepted
+    trail fit, but unlike a real trail it is on bright template flux.
 
     Parameters
     ----------
     catalog : `lsst.afw.table.SourceCatalog`
         Sources measured by the ``ext_trailedSources_Veres`` plugin, with the
-        ``glint_trail`` flag set.
+        ``glint_trail`` flag and the forced template flux set.
     minLength : `float` or `None`
         Shortest trail to exempt (pixels), or `None` to exempt no sources.
+    maxTemplateRatio : `float`
+        Largest PSF flux of the template at the position of an exempt source,
+        as a fraction of that of the difference image.
 
     Returns
     -------
     exempt : `numpy.ndarray` [`bool`]
         Whether the source has an accepted trail fit at least ``minLength``
-        long and is not part of a glint trail.
+        long, is not part of a glint trail, and is not on bright template
+        flux.
     """
     if minLength is None:
         return np.zeros(len(catalog), dtype=bool)
     length = np.asarray(catalog["ext_trailedSources_Veres_length"])
     glint = np.asarray(catalog["glint_trail"], dtype=bool)
-    return getAcceptedTrails(catalog) & (length >= minLength) & ~glint
+    templateFlux = np.asarray(catalog["ip_diffim_forced_template_PsfFlux_instFlux"])
+    faintTemplate = templateFlux <= maxTemplateRatio*np.asarray(catalog["slot_PsfFlux_instFlux"])
+    return getAcceptedTrails(catalog) & (length >= minLength) & ~glint & faintTemplate

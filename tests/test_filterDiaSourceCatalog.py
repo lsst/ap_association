@@ -74,6 +74,10 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
                         "centered at DiaSource position.")
         schema.addField("ip_diffim_forced_PsfFlux_instFluxErr", type="F",
                         doc="Estimated uncertainty of ip_diffim_forced_PsfFlux_instFlux.")
+        schema.addField("ip_diffim_forced_template_PsfFlux_instFlux", type="F",
+                        doc="Forced PSF flux on the template at the DiaSource position.")
+        schema.addField("slot_PsfFlux_instFlux", type="F",
+                        doc="PSF flux on the difference image.")
         schema.addField('ext_trailedSources_Veres_flag_algorithm', type="Flag",
                         doc="Final trail algorithm failed or its result was rejected")
         schema.addField('ext_trailedSources_Veres_flag_edge', type="Flag",
@@ -88,6 +92,9 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         schema.addField("reliabilityVersion", type=str, size=7,
                         doc="Version of the reliability model")
         _, self.diaSourceCat = dataset.realize(10.0, schema, randomSeed=1234)
+
+        self.diaSourceCat["slot_PsfFlux_instFlux"] = 100.0
+        self.diaSourceCat["ip_diffim_forced_template_PsfFlux_instFlux"] = 0.0
 
         # set the sky_source flag for the first set
         self.diaSourceCat[0:self.nSkySources]["sky_source"] = True
@@ -394,10 +401,13 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         exempt from the reliability cut.
 
         The first trail is shorter than the default minimum length, and the
-        fit of the third is rejected.
+        fit of the third is rejected. The sixth is on template flux that is too
+        bright, and the seventh is on fainter template flux.
         """
         self.diaSourceCat[self.trailOffset + 3]["glint_trail"] = True
-        notExempt = {0, 2, 3}
+        self.diaSourceCat[self.trailOffset + 5]["ip_diffim_forced_template_PsfFlux_instFlux"] = 30.0
+        self.diaSourceCat[self.trailOffset + 6]["ip_diffim_forced_template_PsfFlux_instFlux"] = 20.0
+        notExempt = {0, 2, 3, 5}
         return {self.diaSourceCat[self.trailOffset + i].getId()
                 for i in range(self.nTrailedSources) if i not in notExempt}
 
