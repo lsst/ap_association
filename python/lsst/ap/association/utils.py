@@ -201,12 +201,12 @@ def getAcceptedTrails(catalog):
     return attempted & ~np.asarray(catalog["ext_trailedSources_Veres_flag_algorithm"], dtype=bool)
 
 
-def getFilterExemptTrails(catalog, minLength, maxTemplateRatio):
+def getFilterExemptTrails(catalog, minLength, maxTemplateRatio, maxNearbyMaskFraction):
     """Return which sources are trails that cuts designed for point sources
     should not remove.
 
-    A long residual of a badly subtracted galaxy or star can have an accepted
-    trail fit, but unlike a real trail it is on bright template flux.
+    Run several additional quality checks against the template flux and nearby
+    bad mask fractions to avoid exempting artifacts from the reliability cut.
 
     Parameters
     ----------
@@ -218,13 +218,17 @@ def getFilterExemptTrails(catalog, minLength, maxTemplateRatio):
     maxTemplateRatio : `float`
         Largest PSF flux of the template at the position of an exempt source,
         as a fraction of that of the difference image.
+    maxNearbyMaskFraction : `float`
+        Largest fraction of the length of an exempt trail that is near bad or
+        interpolated pixels.
 
     Returns
     -------
     exempt : `numpy.ndarray` [`bool`]
         Whether the source has an accepted trail fit at least ``minLength``
-        long, is not part of a glint trail, and is not on bright template
-        flux.
+        long, is not part of a glint trail, is not on bright template flux,
+        and has at most ``maxNearbyMaskFraction`` of its length near bad
+        pixels.
     """
     if minLength is None:
         return np.zeros(len(catalog), dtype=bool)
@@ -232,4 +236,5 @@ def getFilterExemptTrails(catalog, minLength, maxTemplateRatio):
     glint = np.asarray(catalog["glint_trail"], dtype=bool)
     templateFlux = np.asarray(catalog["ip_diffim_forced_template_PsfFlux_instFlux"])
     faintTemplate = templateFlux <= maxTemplateRatio*np.asarray(catalog["slot_PsfFlux_instFlux"])
-    return getAcceptedTrails(catalog) & (length >= minLength) & ~glint & faintTemplate
+    awayFromMask = np.asarray(catalog["ext_trailedSources_Veres_nearbyMaskFraction"]) <= maxNearbyMaskFraction
+    return getAcceptedTrails(catalog) & (length >= minLength) & ~glint & faintTemplate & awayFromMask

@@ -415,6 +415,16 @@ class FilterDiaSourceReliabilityConfig(
             "mostly residuals of bad subtractions.",
         default=0.25,
     )
+    maxExemptNearbyMaskFraction = pexConfig.RangeField(
+        dtype=float,
+        doc="Apply `minExemptTrailLength` only to sources where at most this "
+            "fraction of the trail length is near bad masked pixels. "
+            "Artifacts around bad pixels can look like trails.",
+        default=0.2,
+        min=0.0,
+        max=1.0,
+        inclusiveMax=True,
+    )
 
 
 class FilterDiaSourceReliabilityTask(pipeBase.PipelineTask):
@@ -466,7 +476,8 @@ class FilterDiaSourceReliabilityTask(pipeBase.PipelineTask):
         # Filter the DiaSource catalog by reliability score
         low_reliability = diaSourceCat["reliability"] < self.config.minReliability
         exempt = getFilterExemptTrails(diaSourceCat, self.config.minExemptTrailLength,
-                                       self.config.maxExemptTemplateRatio)
+                                       self.config.maxExemptTemplateRatio,
+                                       self.config.maxExemptNearbyMaskFraction)
         self.log.info("Keeping %d trailed sources with low reliability.", np.sum(low_reliability & exempt))
         low_reliability &= ~exempt
         rejectedDiaSources = diaSourceCat[low_reliability].copy(deep=True)

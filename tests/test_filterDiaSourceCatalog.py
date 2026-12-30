@@ -84,6 +84,8 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
                         doc="A fitted end point is off the image or on an EDGE pixel")
         schema.addField('ext_trailedSources_Veres_length', type="F",
                         doc="Length of the source trail")
+        schema.addField('ext_trailedSources_Veres_nearbyMaskFraction', type="F",
+                        doc="Fraction of the trail that is near bad pixels")
         schema.addField('ext_trailedSources_Veres_algorithmKey', type="I",
                         doc="Final trail algorithm, 3 for the trail fit")
         schema.addField("glint_trail", type="Flag", doc="Source is part of a glint trail.")
@@ -95,6 +97,7 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
 
         self.diaSourceCat["slot_PsfFlux_instFlux"] = 100.0
         self.diaSourceCat["ip_diffim_forced_template_PsfFlux_instFlux"] = 0.0
+        self.diaSourceCat["ext_trailedSources_Veres_nearbyMaskFraction"] = 0.0
 
         # set the sky_source flag for the first set
         self.diaSourceCat[0:self.nSkySources]["sky_source"] = True
@@ -402,12 +405,15 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
 
         The first trail is shorter than the default minimum length, and the
         fit of the third is rejected. The sixth is on template flux that is too
-        bright, and the seventh is on fainter template flux.
+        bright, and the seventh is on fainter template flux. Too much of the
+        eighth is near bad pixels, and less of the ninth is.
         """
         self.diaSourceCat[self.trailOffset + 3]["glint_trail"] = True
         self.diaSourceCat[self.trailOffset + 5]["ip_diffim_forced_template_PsfFlux_instFlux"] = 30.0
         self.diaSourceCat[self.trailOffset + 6]["ip_diffim_forced_template_PsfFlux_instFlux"] = 20.0
-        notExempt = {0, 2, 3, 5}
+        self.diaSourceCat[self.trailOffset + 7]["ext_trailedSources_Veres_nearbyMaskFraction"] = 0.25
+        self.diaSourceCat[self.trailOffset + 8]["ext_trailedSources_Veres_nearbyMaskFraction"] = 0.15
+        notExempt = {0, 2, 3, 5, 7}
         return {self.diaSourceCat[self.trailOffset + i].getId()
                 for i in range(self.nTrailedSources) if i not in notExempt}
 
@@ -458,6 +464,11 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         self.assertEqual(set(result.filteredDiaSources["id"]), exempt)
         self.assertEqual(len(result.rejectedDiaSources), self.nSources - len(exempt))
         np.testing.assert_array_equal(result.filteredDiaSources["reliability"], np.float32(0.01))
+
+        config.maxExemptNearbyMaskFraction = 1.0
+        result = FilterDiaSourceReliabilityTask(config=config).run(self.diaSourceCat, reliabilityCat)
+        self.assertEqual(set(result.filteredDiaSources["id"]),
+                         exempt | {self.diaSourceCat[self.trailOffset + 7].getId()})
 
         config.minExemptTrailLength = None
         result = FilterDiaSourceReliabilityTask(config=config).run(self.diaSourceCat, reliabilityCat)
