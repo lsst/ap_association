@@ -82,6 +82,8 @@ class ExportDiaCatalogsConnections(pipeBase.PipelineTaskConnections,
 
     def __init__(self, *, config=None):
         super().__init__(config=config)
+        if not config.doLoadDiaSources:
+            del self.diaSources
         if not config.doLoadForcedSources:
             del self.diaForcedSources
 
@@ -104,6 +106,11 @@ class ExportDiaCatalogsConfig(pipeBase.PipelineTaskConfig,
         default=2,
         min=0,
     )
+    doLoadDiaSources = pexConfig.Field(
+        dtype=bool,
+        default=True,
+        doc="Load DiaSource history from the APDB?",
+    )
     doLoadForcedSources = pexConfig.Field(
         dtype=bool,
         default=True,
@@ -125,7 +132,6 @@ class ExportDiaCatalogsTask(LoadDiaCatalogsTask):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.apdb = daxApdb.Apdb.from_uri(self.config.apdb_config_url)
-        self.apdb.read_sources_months = 12
 
     def runQuantum(self, butlerQC, inputRefs, outputRefs):
         inputs = butlerQC.get(inputRefs)
