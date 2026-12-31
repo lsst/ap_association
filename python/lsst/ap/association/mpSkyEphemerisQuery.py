@@ -218,7 +218,7 @@ class MPSkyEphemerisQueryTask(PipelineTask):
         expCenter : `lsst.geom.SpherePoint`
             Center of search cone
         epochMJD : `float`
-            Epoch of cone search, (MJD in UTC).
+            Epoch of cone search, (MJD in TAI).
         queryRadius : `float`
             Radius of the cone search in degrees.
         mpSkyURL : `str`
@@ -312,7 +312,7 @@ class MPSkyEphemerisQueryTask(PipelineTask):
                 'Err(arcsec)': MaskedColumn(np.full(n, 2.0), unit=u.arcsec),
             })
 
-            if 'packed_primary_provisional_designation' in elements.colnames:
+            if elements is not None and 'packed_primary_provisional_designation' in elements.colnames:
                 desigs = elements['packed_primary_provisional_designation'].data
             else:
                 desigs = mpSkySsObjects['ObjID'].data
