@@ -662,6 +662,9 @@ class PackageAlertsTask(pipeBase.Task):
         cutoutWcs.wcs.cd = self.makeLocalTransformMatrix(cutout.getWcs(),
                                                          center,
                                                          skyCenter)
+        cutoutWcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+        cutoutWcs.wcs.cunit = ["deg", "deg"]
+        cutoutWcs.wcs.radesys = "ICRS"
         ccdData = CCDData(
             data=calibCutout.getImage().array,
             uncertainty=VarianceUncertainty(calibCutout.getVariance().array),

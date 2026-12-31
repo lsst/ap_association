@@ -269,6 +269,28 @@ class TestAssociationTask(unittest.TestCase):
         self.assertEqual(result.src_idx[0], 0)
         self.assertEqual(result.obj_idx[0], 0)
 
+    def test_nll_uses_distances_on_the_sky(self):
+        """Test that offsets of the same size on the sky along RA and Dec have
+        the same score away from the equator.
+        """
+        sig_deg = 0.1 / 3600.0
+        offset = 0.3 / 3600.0
+        for dec in (0.0, -60.0, -80.0):
+            with self.subTest(dec=dec):
+                objects = pd.DataFrame([
+                    {"ra": 45.0 + offset / np.cos(np.radians(dec)), "dec": dec, "diaObjectId": 1},
+                    {"ra": 45.0, "dec": dec + offset, "diaObjectId": 2},
+                ]).set_index("diaObjectId", drop=False)
+                sources = pd.DataFrame([{"ra": 45.0, "dec": dec, "diaSourceId": 100, "diaObjectId": 0}])
+                for catalog in (objects, sources):
+                    catalog["raErr"] = sig_deg
+                    catalog["decErr"] = sig_deg
+                task = AssociationTask()
+                nll = task._position_nll(sources, objects, np.array([0, 0]), np.array([0, 1]))
+                # The variance is that of the source and the object.
+                expected = 0.5 * 0.3**2 / (2 * 0.1**2) + np.log(2 * sig_deg**2)
+                np.testing.assert_allclose(nll, expected, rtol=1e-6)
+
     def test_lap_recovers_match_lost_to_greedy(self):
         """LAP keeps a source matched when its nearest object is taken
         by a better-fitting competitor — the case that single-nearest
