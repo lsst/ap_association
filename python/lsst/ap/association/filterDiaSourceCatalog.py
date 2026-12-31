@@ -31,6 +31,7 @@ import numpy as np
 import lsst.pex.config as pexConfig
 import lsst.pipe.base as pipeBase
 import lsst.pipe.base.connectionTypes as connTypes
+from lsst.afw.geom.ellipses import Axes
 from lsst.utils.timer import timeMethod
 
 from .utils import getAcceptedTrails
@@ -198,7 +199,8 @@ class FilterDiaSourceCatalogTask(pipeBase.PipelineTask):
             ``longTrailedSources`` : `astropy.table.Table`
                 DiaSources removed by the trail filter: accepted trails at
                 least max_trail_length*exposure_time long, or that touch the
-                image edge. Only present if ``config.doWriteTrailedSources`` is
+                image edge, and sources without an accepted trail whose
+                footprint is that much longer than wide. Only present if ``config.doWriteTrailedSources`` is
                 set.
         """
         exposure_time = diffImVisitInfo.exposureTime
@@ -226,13 +228,13 @@ class FilterDiaSourceCatalogTask(pipeBase.PipelineTask):
         num_long_trails = 0
         if self.config.doTrailedSourceFilter:
             length_mask = self._check_dia_source_trail(diaSourceCat, exposure_time)
-            bbox_mask = self._check_dia_source_trail_bbox(diaSourceCat, exposure_time)
+            footprint_mask = self._check_dia_source_trail_footprint(diaSourceCat, exposure_time)
             edge_mask = (getAcceptedTrails(diaSourceCat)
                          & diaSourceCat["ext_trailedSources_Veres_flag_edge"])
             num_length_filtered = np.sum(length_mask & ~rejected_mask)
-            num_bbox_filtered = np.sum(bbox_mask & ~rejected_mask)
-            num_long_trails = int(num_length_filtered + num_bbox_filtered)
-            trail_mask = length_mask | bbox_mask | edge_mask
+            num_footprint_filtered = np.sum(footprint_mask & ~rejected_mask)
+            num_long_trails = int(num_length_filtered + num_footprint_filtered)
+            trail_mask = length_mask | footprint_mask | edge_mask
             self.log.info("Filtered %d sources with a trail longer than %.1f arcseconds.",
                           num_long_trails, self.config.max_trail_length*exposure_time)
             if self.config.doWriteTrailedSources:
@@ -270,11 +272,11 @@ class FilterDiaSourceCatalogTask(pipeBase.PipelineTask):
         length = dia_sources["ext_trailedSources_Veres_length"]
         return accepted & (length >= self.config.max_trail_length*exposure_time/pixelScale)
 
-    def _check_dia_source_trail_bbox(self, dia_sources, exposure_time):
-        """Check the bounding boxes of DiaSources without an accepted trail.
+    def _check_dia_source_trail_footprint(self, dia_sources, exposure_time):
+        """Check the footprints of DiaSources without an accepted trail.
 
-        A long trail that the trail fit missed is caught by comparing its
-        footprint bounding box to the max trail length threshold.
+        A long trail that the trail fit missed is caught by comparing the
+        length of its footprint to the max trail length threshold.
 
         Parameters
         ----------
@@ -285,25 +287,30 @@ class FilterDiaSourceCatalogTask(pipeBase.PipelineTask):
 
         Returns
         -------
-        bbox_mask : `numpy.ndarray`
-            Boolean mask for diaSources whose footprint bounding box width,
-            height, or diagonal exceeds the max trail length threshold.
+        footprint_mask : `numpy.ndarray`
+            Boolean mask for diaSources whose footprint is longer than it is
+            wide by at least the max trail length threshold.
+
+        Notes
+        -----
+        The footprint of any source grows with its brightness, in all
+        directions. The length of a trail is therefore the difference between
+        the extents along the major and the minor axis of the footprint, which
+        is zero for a round source of any size. The extents are those of the
+        rectangle with the second moments of the footprint.
         """
         pixelScale = self._estimate_pixel_scale(dia_sources)
         max_length_pixels = self.config.max_trail_length * exposure_time / pixelScale
 
         accepted = getAcceptedTrails(dia_sources)
-        bbox_mask = np.zeros(len(dia_sources), dtype=bool)
+        footprint_mask = np.zeros(len(dia_sources), dtype=bool)
 
         for i in np.where(~accepted)[0]:
-            bbox = dia_sources[i].getFootprint().getBBox()
-            width = bbox.getWidth()
-            height = bbox.getHeight()
-            diagonal = np.sqrt(width ** 2 + height ** 2)
-            if diagonal >= max_length_pixels:
-                bbox_mask[i] = True
+            axes = Axes(dia_sources[i].getFootprint().getShape())
+            length = np.sqrt(12) * (axes.getA() - axes.getB())
+            footprint_mask[i] = length >= max_length_pixels
 
-        return bbox_mask
+        return footprint_mask
 
     def _estimate_pixel_scale(self, catalog):
         """Quickly calculate the pixel scale from catalog values

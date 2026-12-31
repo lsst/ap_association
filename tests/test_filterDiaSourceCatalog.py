@@ -405,20 +405,20 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_flag_algorithm"] = False
         self.assertTrue(task._check_dia_source_trail(self.diaSourceCat, exposure_time)[srcIdx])
 
-    def test_check_dia_source_trail_bbox_small(self):
-        """Test that sources with small bounding boxes are not flagged by the
-        bbox check.
+    def test_check_dia_source_trail_footprint_small(self):
+        """Test that sources with small footprints are not flagged by the
+        footprint check.
         """
         self.config.doTrailedSourceFilter = True
         task = FilterDiaSourceCatalogTask(config=self.config)
         exposure_time = self.visitInfo.getExposureTime()
-        bbox_mask = task._check_dia_source_trail_bbox(self.diaSourceCat, exposure_time)
-        self.assertEqual(np.sum(bbox_mask), 0)
+        footprint_mask = task._check_dia_source_trail_footprint(self.diaSourceCat, exposure_time)
+        self.assertEqual(np.sum(footprint_mask), 0)
 
-    def test_check_dia_source_trail_bbox_accepted_large_bbox(self):
+    def test_check_dia_source_trail_footprint_accepted_long(self):
         """Test that sources with an accepted trail are not flagged by the
-        bbox check even when the bounding box is large enough that it would
-        otherwise trigger the bbox filter.
+        footprint check even when the footprint is long enough that it would
+        otherwise trigger the footprint filter.
         """
         self.config.doTrailedSourceFilter = True
         task = FilterDiaSourceCatalogTask(config=self.config)
@@ -427,7 +427,7 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         max_length_pixels = self.config.max_trail_length * exposure_time / pixelScale
 
         # Give source 0 an accepted trail and a footprint exceeding the
-        # threshold; the bbox check should be skipped.
+        # threshold; the footprint check should be skipped.
         srcIdx = 0
         self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_algorithmKey"] = 3
         largeSpan = afwGeom.SpanSet(
@@ -437,13 +437,13 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         footprint = afwDetect.Footprint(largeSpan)
         self.diaSourceCat[srcIdx].setFootprint(footprint)
 
-        bbox_mask = task._check_dia_source_trail_bbox(self.diaSourceCat, exposure_time)
-        self.assertFalse(bbox_mask[srcIdx])
-        self.assertEqual(np.sum(bbox_mask), 0)
+        footprint_mask = task._check_dia_source_trail_footprint(self.diaSourceCat, exposure_time)
+        self.assertFalse(footprint_mask[srcIdx])
+        self.assertEqual(np.sum(footprint_mask), 0)
 
-    def test_check_dia_source_trail_bbox_rejected_small_bbox(self):
-        """Test that sources with a rejected trail fit but a small bounding
-        box are not flagged.
+    def test_check_dia_source_trail_footprint_rejected_small(self):
+        """Test that sources with a rejected trail fit but a small footprint
+        are not flagged.
         """
         self.config.doTrailedSourceFilter = True
         task = FilterDiaSourceCatalogTask(config=self.config)
@@ -451,14 +451,14 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         # Reject the trail fit of a source with a small footprint (PSF-sized)
         self.diaSourceCat[0]["ext_trailedSources_Veres_algorithmKey"] = 3
         self.diaSourceCat[0]["ext_trailedSources_Veres_flag_algorithm"] = True
-        bbox_mask = task._check_dia_source_trail_bbox(self.diaSourceCat, exposure_time)
+        footprint_mask = task._check_dia_source_trail_footprint(self.diaSourceCat, exposure_time)
         # The default PSF footprint is small (~7 pixels), well below the
         # threshold for max_trail_length * exposure_time / pixelScale
-        self.assertFalse(bbox_mask[0])
+        self.assertFalse(footprint_mask[0])
 
-    def test_check_dia_source_trail_bbox_rejected_large_bbox(self):
-        """Test that sources with a rejected trail fit and a large bounding
-        box are flagged.
+    def test_check_dia_source_trail_footprint_rejected_long(self):
+        """Test that sources with a rejected trail fit and a long footprint
+        are flagged.
         """
         self.config.doTrailedSourceFilter = True
         task = FilterDiaSourceCatalogTask(config=self.config)
@@ -477,12 +477,12 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         footprint = afwDetect.Footprint(largeSpan)
         self.diaSourceCat[srcIdx].setFootprint(footprint)
 
-        bbox_mask = task._check_dia_source_trail_bbox(self.diaSourceCat, exposure_time)
-        self.assertTrue(bbox_mask[srcIdx])
+        footprint_mask = task._check_dia_source_trail_footprint(self.diaSourceCat, exposure_time)
+        self.assertTrue(footprint_mask[srcIdx])
 
-    def test_check_dia_source_trail_bbox_diagonal(self):
-        """Test a source with a large diagonal but small width/height should still
-        be flagged.
+    def test_check_dia_source_trail_footprint_diagonal(self):
+        """Test that a source with a long diagonal footprint is flagged, even
+        if the width and the height of the footprint are small.
         """
         self.config.doTrailedSourceFilter = True
         task = FilterDiaSourceCatalogTask(config=self.config)
@@ -490,25 +490,38 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         pixelScale = task._estimate_pixel_scale(self.diaSourceCat)
         max_length_pixels = self.config.max_trail_length * exposure_time / pixelScale
 
-        srcIdx = 1
-        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_algorithmKey"] = 3
-        self.diaSourceCat[srcIdx]["ext_trailedSources_Veres_flag_algorithm"] = True
-        # Create a bbox whose individual sides are below max_length_pixels
-        # but whose diagonal exceeds it.
+        # The sides of the footprint are below max_length_pixels, but its
+        # length along the diagonal is not.
         side = int(max_length_pixels * 0.8)
-        largeSpan = afwGeom.SpanSet(
-            geom.Box2I(geom.Point2I(0, 0), geom.Extent2I(side, side))
-        )
-        footprint = afwDetect.Footprint(largeSpan)
-        self.diaSourceCat[srcIdx].setFootprint(footprint)
+        spans = [afwGeom.Span(y, y - 3, y + 3) for y in range(side)]
+        footprint = afwDetect.Footprint(afwGeom.SpanSet(spans))
+        self.assertLess(footprint.getBBox().getWidth(), max_length_pixels)
+        self.diaSourceCat[1].setFootprint(footprint)
 
-        bbox_mask = task._check_dia_source_trail_bbox(self.diaSourceCat, exposure_time)
-        # diagonal = side * sqrt(2) ~ max_length_pixels * 1.13 > max_length_pixels
-        self.assertTrue(bbox_mask[srcIdx])
+        footprint_mask = task._check_dia_source_trail_footprint(self.diaSourceCat, exposure_time)
+        self.assertTrue(footprint_mask[1])
 
-    def test_run_with_trail_and_bbox_filter(self):
+    def test_check_dia_source_trail_footprint_round(self):
+        """Test that a round source is not flagged, even if it is so bright
+        that its footprint is larger than the longest trail.
+        """
+        self.config.doTrailedSourceFilter = True
+        task = FilterDiaSourceCatalogTask(config=self.config)
+        exposure_time = self.visitInfo.getExposureTime()
+        pixelScale = task._estimate_pixel_scale(self.diaSourceCat)
+        max_length_pixels = self.config.max_trail_length * exposure_time / pixelScale
+
+        for srcIdx, radius in enumerate((0.5*max_length_pixels, 2*max_length_pixels)):
+            spans = afwGeom.SpanSet.fromShape(int(radius), afwGeom.Stencil.CIRCLE)
+            self.diaSourceCat[srcIdx].setFootprint(afwDetect.Footprint(spans))
+
+        footprint_mask = task._check_dia_source_trail_footprint(self.diaSourceCat, exposure_time)
+        self.assertFalse(footprint_mask[0])
+        self.assertFalse(footprint_mask[1])
+
+    def test_run_with_trail_and_footprint_filter(self):
         """Test doTrailedSourceFilter=True filters sources
-        via both trail length and bbox fallback.
+        via both trail length and footprint fallback.
         """
         self.config.doRemoveSkySources = False
         self.config.badFlagList = []
@@ -533,7 +546,7 @@ class TestFilterDiaSourceCatalogTask(unittest.TestCase):
         self.diaSourceCat[srcIdx].setFootprint(footprint)
 
         result = task.run(self.diaSourceCat, self.visitInfo)
-        # The bbox-flagged source should have been removed
+        # The footprint-flagged source should have been removed
         nExpectedFiltered = self.nSources - self.nFilteredTrailedSources - 1
         self.assertEqual(len(result.filteredDiaSourceCat), nExpectedFiltered)
         self.assertEqual(task.metadata["num_filtered"], self.nFilteredTrailedSources + 1)
