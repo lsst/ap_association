@@ -67,6 +67,11 @@ class TestMPSkyEphemerisQuery(lsst.utils.tests.TestCase):
                 geom.SpherePoint(10, -5, geom.degrees), 60000.5, 1.0, "http://localhost"
             )
 
+    def testMagnitudes(self):
+        """Test that the predicted magnitudes of the reply are kept."""
+        objects, _ = self.query({"Vmag": np.array([21.5, 23.25])})
+        np.testing.assert_array_equal(objects["trailedSourceMagTrue"], [21.5, 23.25])
+
     def testNoMagnitudes(self):
         """Test that the magnitudes are NaN if the reply has none."""
         objects, _ = self.query({})

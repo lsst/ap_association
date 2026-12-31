@@ -294,7 +294,7 @@ class MPSkyEphemerisQueryTask(PipelineTask):
             observer_polynomial = op.to_numpy()
 
             n = len(r["name"])
-            vmag_data = r["Vmag"].to_numpy() if 'Vmag' in r else np.full(n, np.nan)
+            vmag_data = r["Vmag"].to_numpy() if 'Vmag' in schema.names else np.full(n, np.nan)
 
             mpSkySsObjects = Table({
                 'ObjID': r["name"].to_numpy(zero_copy_only=False).astype(str),
