@@ -272,6 +272,31 @@ class TestDiaForcedSource(unittest.TestCase):
         self.assertEqual(len(dia_forced_sources.columns), self.expected_n_columns)
         self.assertFalse(any(column.startswith("base_PixelFlags") for column in dia_forced_sources.columns))
 
+    def testPixelsWithoutData(self):
+        """Test that pixels without data near an object do not change its flux.
+
+        The difference image has zeros in these pixels.
+        """
+        test_objects, pixels = self._makeRowOfTestObjects()
+        flux = 1000.0
+        for pixel in pixels:
+            star = self.diffim.psf.computeImage(lsst.geom.Point2D(pixel))
+            self.diffim.image[star.getBBox()].array += flux*star.array
+        # The holes begin 2 to 5 pixels from the centers of the objects 1 to 4.
+        # At one pixel the center would be flagged.
+        for i in range(1, 5):
+            hole = lsst.geom.Box2I(pixels[i] + lsst.geom.Extent2I(i + 1, -20), lsst.geom.Extent2I(20, 41))
+            self.diffim.image[hole].array[:] = 0
+            self.diffim.mask[hole].array |= self.diffim.mask.getPlaneBitMask("NO_DATA")
+
+        dia_forced_sources = DiaForcedSourceTask().run(
+            test_objects, None, self.exposure, self.diffim, IdGenerator())
+
+        self.assertEqual(sorted(dia_forced_sources["diaObjectId"]), [0, 1, 2, 3, 4])
+        for name in ("psfFlux", "psfFluxErr"):
+            self.assertTrue(np.isfinite(dia_forced_sources[name]).all())
+        np.testing.assert_allclose(dia_forced_sources["psfFlux"], flux*self.calibration, rtol=1e-3)
+
     def testApCorr(self):
         """Test that each image's aperture correction is applied to its
         forced fluxes and errors.

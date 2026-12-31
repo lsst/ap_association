@@ -100,6 +100,9 @@ class DiaForcedSourcedConfig(pexConfig.Config):
         self.forcedMeasurement.slots.centroid = "base_TransformedCentroidFromCoord"
         self.forcedMeasurement.slots.psfFlux = "base_PsfFlux"
         self.forcedMeasurement.slots.shape = None
+        # Pixels without data are zero in the difference image, and must not be
+        # fitted as if they had been measured.
+        self.forcedMeasurement.plugins["base_PsfFlux"].badMaskPlanes = ["NO_DATA"]
         pixelFlags = self.forcedMeasurement.plugins["base_PixelFlags"]
         pixelFlags.masksFpAnywhere = ["STREAK", "INJECTED", "INJECTED_TEMPLATE", "HIGH_VARIANCE",
                                       "SAT_TEMPLATE", "SPIKE", "REJECTED_TEMPLATE"]
