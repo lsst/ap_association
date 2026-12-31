@@ -392,6 +392,20 @@ class TestPackageAlerts(lsst.utils.tests.TestCase):
         self.assertFloatsAlmostEqual(readCcdData.data, ccdData.data)
         self.assertFloatsAlmostEqual(readCcdData.flags, ccdData.flags)
 
+        # The WCS that readers find is that of the exposure at the center.
+        self.assertTrue(readCcdData.wcs.has_celestial)
+        self.assertEqual(readCcdData.wcs.wcs.radesys, "ICRS")
+        origin = self.exposure.getWcs().getPixelOrigin()
+        for offset in (geom.Extent2D(0, 0), geom.Extent2D(10, -5)):
+            pixel = origin + offset
+            ra, dec = readCcdData.wcs.pixel_to_world_values(
+                pixel.x - self.exposure.getBBox().minX, pixel.y - self.exposure.getBBox().minY
+            )
+            separation = self.exposure.getWcs().pixelToSky(pixel).separation(
+                geom.SpherePoint(float(ra), float(dec), geom.degrees)
+            )
+            self.assertLess(separation.asArcseconds(), 0.001)
+
         ccdData = packageAlerts.createCcdDataCutout(
             self.exposure,
             geom.SpherePoint(0, 0, geom.degrees),
