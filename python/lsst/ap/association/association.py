@@ -221,12 +221,11 @@ class AssociationTask(pipeBase.Task):
         No candidates are dropped by the score itself: every pair within
         ``max_dist`` is retained, and the score is used only to rank them.
 
-        ``raErr`` and ``decErr`` are taken to follow the LSST DPDD
-        convention: each is the marginal uncertainty of the catalog
-        coordinate itself in degrees (no cos(dec) factor folded into
-        ``raErr``). Under that convention the cos(dec) factor cancels
-        between residual and uncertainty, and chi^2 reduces to
-        ``dRA^2 / sum(raErr^2) + dDec^2 / sum(decErr^2)``.
+        ``raErr`` and ``decErr`` are errors on the sky in degrees, as the
+        measurement of DIASources and the mean positions of DIAObjects give
+        them, so ``raErr`` includes the factor cos(dec). The difference in
+        RA is multiplied by cos(dec) too, and chi^2 is
+        ``(dRA*cos(dec))^2 / sum(raErr^2) + dDec^2 / sum(decErr^2)``.
 
         ``max_dist`` is both the candidate pre-filter and the
         association radius: every pair within it is retained, and the
@@ -339,7 +338,9 @@ class AssociationTask(pipeBase.Task):
         the observed residual, dropping the constant ``ln(2*pi)`` term:
 
             NLL = 0.5 * (dra^2 / var_ra + ddec^2 / var_dec)
-                  + 0.5 * ln(var_ra * var_dec).
+                  + 0.5 * ln(var_ra * var_dec),
+
+        where dra and ddec are distances on the sky.
 
         The first term is half the 2-DOF position chi^2. The second is the
         Gaussian normalization, which penalises poorly-localised
@@ -384,6 +385,8 @@ class AssociationTask(pipeBase.Task):
         # Make sure that the RA difference is never greater than +/-180 in
         # either direction.
         dra = ((src_ra - obj_ra) + 180.0) % 360.0 - 180.0
+        # The errors are on the sky, so the difference must be too.
+        dra *= np.cos(np.radians(0.5*(src_dec + obj_dec)))
         ddec = src_dec - obj_dec
 
         var_ra = (err_sq(dia_sources, "raErr", src_idx)
